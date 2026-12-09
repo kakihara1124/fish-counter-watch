@@ -111,7 +111,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public func apply(to trip: Trip) {
         trip.createdAt = createdAt
         trip.updatedAt = updatedAt
-        trip.isLogicallyDeleted = isDeleted
+        trip.isLogicallyDeleted = isLogicallyDeleted
         trip.schemaVersion = schemaVersion
         trip.startedAt = startedAt
         trip.endedAt = endedAt
@@ -207,7 +207,7 @@ public struct HitDTO: Codable, Sendable, Equatable {
     public func apply(to hit: Hit) {
         hit.createdAt = createdAt
         hit.updatedAt = updatedAt
-        hit.isLogicallyDeleted = isDeleted
+        hit.isLogicallyDeleted = isLogicallyDeleted
         hit.schemaVersion = schemaVersion
         hit.tripID = tripID
         hit.speciesID = speciesID
@@ -273,7 +273,7 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
     public func apply(to species: Species) {
         species.createdAt = createdAt
         species.updatedAt = updatedAt
-        species.isLogicallyDeleted = isDeleted
+        species.isLogicallyDeleted = isLogicallyDeleted
         species.schemaVersion = schemaVersion
         species.name = name
         species.sortOrder = sortOrder
@@ -335,7 +335,7 @@ public struct PlaceDTO: Codable, Sendable, Equatable {
     public func apply(to place: Place) {
         place.createdAt = createdAt
         place.updatedAt = updatedAt
-        place.isLogicallyDeleted = isDeleted
+        place.isLogicallyDeleted = isLogicallyDeleted
         place.schemaVersion = schemaVersion
         place.name = name
         place.latitude = latitude
