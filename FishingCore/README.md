@@ -70,6 +70,12 @@ Tests/FishingCoreTests/    … ドメインロジック／リポジトリ／同�
 ## 次に作るもの（後続フェーズ）
 
 1. **Watch UI / iPhone UI**: 画面コードは各プラットフォームのアプリターゲット側（本パッケージには入れない）。WCS の delegate コールバックが別キューで来るため、UI フェーズでは `SyncCoordinator` の呼び出しをリポジトリのコンテキスト（メイン）へ寄せるディスパッチをアプリ側で用意する
-2. **EntitlementService**（iPhone 側）: StoreKit 2 のエンタイトルメントと「初月は課金登録なしで Pro 解放」（firstLaunchDate 管理）を統合し、有効プランを一元判定する。Watch へは判定結果のみ配信する。配信は本同期層の経路に乗せる想定だが、設定・プラン状態のモデル（AppSettings / EntitlementState）は未追加のため、追加時は SchemaV2 として版を上げること
-3. **iPhone → Watch の設定配信**: 魚種マスタは本同期層で双方向に流れる。AppSettings（上限既定値・夜間モード・単位）と潮汐サマリ（当日分）の配信は、上記モデル追加とあわせて `updateApplicationContext` 経路を実装する
-4. **潮汐パーサ**: 気象庁データの取得・パースと TideCache（本パッケージには当日スナップショット型のみ。キャッシュ実体は iPhone 側で管理）
+2. **EntitlementService**（iPhone 側）: StoreKit 2 のエンタイトルメントと「初月は課金登録なしで Pro 解放」（firstLaunchDate 管理）を統合し、有効プランを一元判定する。Watch へは判定結果のみ配信する想定。プラン状態のモデル（EntitlementState）を追加する場合は SchemaV2 として版を上げること（設定モデル `AppSettings` は値型 DTO として追加済みのためスキーマ版は上げていない。下記「設定配信」参照）
+3. **潮汐パーサ**: 気象庁データの取得・パースと TideCache（本パッケージには当日スナップショット型のみ。キャッシュ実体は iPhone 側で管理）
+
+## 設定配信（フェーズA残作業で実装済み）
+
+- **モデル**: `AppSettings`（Domain）は値型の Codable DTO（上限既定値・夜間モード・魚種の並び順）。SwiftData のモデルではないため、スキーマ版は上げていない
+- **経路**: `AppSettingsChannel`（Sync）が applicationContext で運ぶ。ack と同じ辞書にキーを分けて併載し、片方の更新がもう片方を消さないよう `WatchConnectivityTransport` が直近の両値を保持して送り直す
+- **解決規則**: Watch 側の優先順位（配信 > 端末ローカル）は `TripStartDefaults`（Domain）の純関数に集約し、テストで固定している。開始種別の既定（前回種別の引き継ぎ）も同所
+- **座標の妥当性**: 開始時 GPS（M7b）の fix 判定は `CoordinateCapture`（Domain）。精度の悪い fix と (0, 0) のダミーは記録しない
