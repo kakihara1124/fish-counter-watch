@@ -47,13 +47,22 @@ Tests/FishingCoreTests/    … ドメインロジック／リポジトリ／同�
 - **CloudKit 互換**: 全プロパティはデフォルト値または Optional。unique 制約は使わず、ID の一意性はリポジトリ層（アプリ層）で担保する
 - **参照は ID で持つ**: Hit → Trip / Species、Trip → Place はリレーションではなく UUID 参照（WatchConnectivity のレコード単位 upsert と同期の最終更新優先に合わせた形）
 - **時刻**: すべて絶対時刻（Date）で保存し、Trip / Hit に `timeZoneID` を保持。日付・時間帯集計は釣行の TZ 基準で解釈する
-- **Undo**: 「最後の有効 Hit への論理削除」として表現する。対象選定は `Undo.target(in:)`、実際の削除（isDeleted 更新・save・同期イベント発行）はリポジトリ層の責務
+- **Undo**: 「最後の有効 Hit への論理削除」として表現する。対象選定は `Undo.target(in:)`、実際の削除（isDeleted 更新・save・同期イベント発行）はリポジトリ層（`TripRepository.undoLastHit(tripID:)`）の責務
+- **即時永続化と復元**: リポジトリの変更操作はすべて操作のたびに `save()` する。起動時は `TripRepository.activeTrip()` で進行中 Trip を取得し、カウンター画面へ直接戻る（§1.4）。現在魚種は §2.2 に専用フィールドを持たないため、最後の有効 Hit の魚種から導出する（`currentSpeciesID(forTrip:)`）。初ヒット前の魚種選択はアプリ実行中の UI 状態として保持する
+- **魚種マスタの削除**: 論理削除で候補から外れるが、レコードが残るため過去 Hit の表示名は常に解決できる（`speciesName(id:)`）。改名は ID 参照により全履歴へ自動反映される。プリセット再投入では、論理削除済みを含めて存在判定し、ユーザーが消した魚種を復活させない
 - **分析原則**: 予測・断定・おすすめのための派生値（スコア等）はデータ構造に保存しない。保存するのは事実（時刻・魚種・条件）のみ
 
-## 次に作るもの（このパッケージの外／後続フェーズ）
+## 同期の設計（§3 の実装メモ）
 
-1. **リポジトリ層**: SwiftData の読み書き（+1 の即時永続化、進行中 Trip の復元、Undo の論理削除の実行、プリセット投入時の重複チェック、ID upsert）を担う層。アプリ側ターゲットに置くか、本パッケージに `Repositories` を追加するかは実装時に決める
-2. **WatchConnectivity 同期**: Trip / Hit の差分イベント送信（transferUserInfo、レコード単位 upsert）、ack 方式の未同期管理、iPhone → Watch への設定・マスタ・プラン状態の配信
-3. **EntitlementService**（iPhone 側）: StoreKit 2 のエンタイトルメントと「初月は課金登録なしで Pro 解放」（firstLaunchDate 管理）を統合し、有効プランを一元判定する。Watch へは判定結果のみ配信する
+- **経路**: 釣行データの主経路は WatchConnectivity。Watch は CloudKit に直接参加せず、iPhone 経由で iCloud に上がる（§3.1）
+- **イベント**: レコード全体のスナップショット（DTO）を `transferUserInfo` で送る upsert 方式。差分イベントにしないことで到着順序への依存をなくす。リポジトリの変更は `onRecordChange` で `SyncCoordinator` に渡り、イベント化・送信・ack 管理は Coordinator が担う
+- **マージ**: `RecordMerger` が `updatedAt` の最終更新優先で適用する。論理削除も通常のスナップショットとして扱うため、「削除 vs 編集」は特別扱いなしに newer-wins で収束する（§3.5）。終了済み Trip への Hit 追加（事後修正）も独立レコードとしてそのまま適用され、Trip が active に戻ることはない
+- **ack**: 受信側は適用済みレコードの印（recordID → updatedAt）を累積 ack として `updateApplicationContext` で返す。送信側は `SyncOutbox` で未 ack を保持し、未同期の可視化と再送に使う。イベントはレコード単位で合体（最新スナップショットのみ保持）される
+- **エコー防止**: 受信マージはリポジトリを経由せずコンテキストへ直接適用するため、受信が新たな送信イベントを生むことはない
+
+## 次に作るもの（後続フェーズ）
+
+1. **Watch UI / iPhone UI**: 画面コードは各プラットフォームのアプリターゲット側（本パッケージには入れない）。WCS の delegate コールバックが別キューで来るため、UI フェーズでは `SyncCoordinator` の呼び出しをリポジトリのコンテキスト（メイン）へ寄せるディスパッチをアプリ側で用意する
+2. **EntitlementService**（iPhone 側）: StoreKit 2 のエンタイトルメントと「初月は課金登録なしで Pro 解放」（firstLaunchDate 管理）を統合し、有効プランを一元判定する。Watch へは判定結果のみ配信する。配信は本同期層の経路に乗せる想定だが、設定・プラン状態のモデル（AppSettings / EntitlementState）は未追加のため、追加時は SchemaV2 として版を上げること
+3. **iPhone → Watch の設定配信**: 魚種マスタは本同期層で双方向に流れる。AppSettings（上限既定値・夜間モード・単位）と潮汐サマリ（当日分）の配信は、上記モデル追加とあわせて `updateApplicationContext` 経路を実装する
 4. **潮汐パーサ**: 気象庁データの取得・パースと TideCache（本パッケージには当日スナップショット型のみ。キャッシュ実体は iPhone 側で管理）
-5. **AppSettings / EntitlementState モデル**: 設定とプラン状態の単一レコード。スキーマ追加時は SchemaV2 として版を上げること
