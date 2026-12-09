@@ -79,14 +79,19 @@ final class AppModel {
         return newID
     }
 
-    /// 初回起動時に地域プリセット（日本18種）を投入する。
+    /// 初回起動時に地域プリセット（日本18種）を投入する。**iPhone 側でのみ行う**。
     ///
     /// 候補が空のときだけ投入し、投入自体の重複防止はリポジトリ側の
-    /// 同名チェックに委ねる。注意: Watch / iPhone の両方が未投入のまま
-    /// 同期前にそれぞれ投入すると、同名・別 ID の魚種が重複しうる
-    /// （同期マージは ID 単位のため）。名寄せは後続フェーズの課題として
-    /// README に記録する。
+    /// 同名チェックに委ねる。
+    ///
+    /// iPhone 側に寄せた理由（フェーズA-2）: Watch / iPhone の両方が未投入のまま
+    /// 同期前にそれぞれ投入すると、同期マージが ID 単位のため同名・別 ID の
+    /// 魚種が重複しうる。投入を iPhone だけにすれば、Watch へは同期で
+    /// 同じ ID の魚種が届くため重複しない（名寄せは当面不要になる）。
+    /// Watch 単体で先に起動した場合は候補が空のままになるが、iPhone と
+    /// 近づいた時点で同期されて候補が揃う。
     private func seedSpeciesIfNeeded() {
+        #if os(iOS)
         guard let candidates = try? repository.speciesCandidates(), candidates.isEmpty else {
             return
         }
@@ -94,5 +99,6 @@ final class AppModel {
             SpeciesPresets.japan,
             regionPresetID: SpeciesPresets.japanRegionID
         )
+        #endif
     }
 }

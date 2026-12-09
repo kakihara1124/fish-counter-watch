@@ -1,37 +1,49 @@
 import SwiftUI
 
-/// iPhone 側のルート画面（フェーズA-1 時点のプレースホルダ）。
+/// iPhone 側のルート画面（4タブ：ホーム／履歴／分析／設定）。
 ///
-/// 履歴・分析・設定の各タブは後続フェーズ（フェーズA-2）で実装する。
-/// ここでは土台の接続確認として、同期の保留状態だけを表示する。
+/// 土台（`AppModel`）は App 構造体が保持し、ここでは iPhone 用の
+/// ViewModel（`PhoneModel`）を生成して各タブへ environment で渡す。
+/// 生成パターンは Watch 側 `WatchRootView` と揃える（.task で一度だけ作る）。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
+    @State private var model: PhoneModel?
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("Fish Counter Watch")
-                .font(.title2.bold())
-            Text("iPhone 側の画面（履歴・分析・設定）は次のフェーズで実装します。")
-                .font(.footnote)
-                .foregroundStyle(.secondary)
-                .multilineTextAlignment(.center)
-            if appModel.syncCoordinator.hasPendingRecords {
-                Text("未同期 \(appModel.syncCoordinator.pendingCount) 件")
-                    .font(.footnote)
-                    .foregroundStyle(.orange)
+        Group {
+            if let model {
+                TabView {
+                    NavigationStack {
+                        HomeView()
+                    }
+                    .tabItem { Label("ホーム", systemImage: "house.fill") }
+
+                    NavigationStack {
+                        HistoryView()
+                    }
+                    .tabItem { Label("履歴", systemImage: "list.bullet") }
+
+                    NavigationStack {
+                        AnalysisView()
+                    }
+                    .tabItem { Label("分析", systemImage: "chart.bar.fill") }
+
+                    NavigationStack {
+                        SettingsView()
+                    }
+                    .tabItem { Label("設定", systemImage: "gearshape.fill") }
+                }
+                .environment(model)
+                .tint(PhonePalette.action)
             } else {
-                Text("同期データは最新です")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
-            }
-            if let startupError = appModel.startupError {
-                Text("ストアを開けなかったため、記録は保存されません（\(startupError)）")
-                    .font(.caption)
-                    .foregroundStyle(.red)
-                    .multilineTextAlignment(.center)
+                ProgressView()
             }
         }
-        .padding()
+        .task {
+            if model == nil {
+                model = PhoneModel(appModel: appModel)
+            }
+        }
     }
 }
 

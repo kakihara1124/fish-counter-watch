@@ -16,7 +16,13 @@ Shared/                        … 両ターゲット共通の土台
 ├── DesignTokens.swift         … カラートークン（visual-design-v1 / プロトタイプ準拠）
 ├── NightMode.swift            … 夜間モード設定（当面は端末ローカル）
 └── Haptics.swift              … 振動ポリシー（watchOS のみ）
-iOS/                           … iPhone アプリ（画面は後続フェーズ。現状は土台確認のプレースホルダ）
+iOS/                           … iPhone アプリ（4タブ：ホーム／履歴／分析／設定）
+├── FishCounterWatchApp.swift
+├── ContentView.swift          … 4タブのルート（PhoneModel を生成して配る）
+├── PhoneModel.swift           … iPhone の ViewModel（リポジトリ経由で読み書き）
+├── PhoneSupport.swift         … 設定キー・日付整形（釣行 TZ 基準）
+├── PhoneDesign.swift          … iPhone 用パレット・横バー（単色フラット）
+└── Views/                     … ホーム（進行中ミラー）/ 履歴一覧・手動記録 / 釣行詳細（事後修正）/ 分析（基本集計）/ 設定（魚種マスタ等）
 Watch/                         … Apple Watch アプリ
 ├── FishCounterWatchWatchApp.swift
 ├── WatchRootView.swift        … 画面の出し分け（状態機械）
@@ -43,17 +49,20 @@ CI（GitHub Actions、macos-15＋最新 Xcode）で次を確認している:
 - iOS アプリのビルド（`xcodebuild build`、generic/platform=iOS、署名なし）
 - watchOS アプリのビルド（同上、generic/platform=watchOS）
 
-## 残っている課題（フェーズA-1 時点）
+## 残っている課題（フェーズA-2 時点）
 
 - **GPS の自動記録**: 開始時の座標記録はリポジトリ側で対応済みだが、
   位置情報の許可フローを本フェーズでは入れていないため、Watch 開始時は
   座標なし（nil）で開始する
 - **設定の iPhone → Watch 配信**: 夜間モード等の設定は当面 Watch ローカル。
   AppSettings モデルの追加（SchemaV2）と applicationContext 配信は後続フェーズ
-- **魚種プリセットの両端末投入**: Watch / iPhone が同期前にそれぞれ投入すると
-  同名・別 ID で重複しうる。名寄せの設計は後続フェーズで決める
-- **釣行種別（船／堤防／管理釣り場）の選択**: Watch の W1 には種別選択を置かない
-  設計のため、現状は船（.boat）固定で開始する。変更は iPhone 側の責務として後続で
+- **魚種プリセットの投入は iPhone 側のみ**（フェーズA-2で対処済み）: プリセット投入は
+  `AppModel.seedSpeciesIfNeeded()` を `#if os(iOS)` で囲み、Watch 側では無効化した。
+  Watch へは同期で同じ ID の魚種が届くため、同名・別 ID の重複は起きない。
+  Watch 単体で先に起動した場合は候補が空のままになるが、iPhone と近づいた時点で揃う
+- **釣行種別（船／堤防／管理釣り場）の変更**: Watch の W1 には種別選択を置かない
+  設計のため開始時は船（.boat）固定。変更は iPhone の履歴詳細から行う
+  （`TripRepository.updateTripKind`。フェーズA-2で実装済み）
 - **アプリアイコン**: iOS 側は仮アイコン（提出時は正案 A の 1024px PNG に差し替え）。
   Watch 側のアイコンは未設定
 - **W0 コンプリケーション**: IA 上の文字盤表示は未実装（別フェーズ）

@@ -21,6 +21,7 @@ Sources/FishingCore/
 │   └── FishingSchema.swift … VersionedSchema (SchemaV1) + MigrationPlan + ModelContainer ファクトリ
 ├── Domain/                … 純粋関数のみ（永続化・UI に依存しない）
 │   ├── CatchStats.swift   … 総数／魚種別／キープ数の集計
+│   ├── TripAnalytics.swift … 分析タブ向け基本集計（KPI／魚種別構成比／月別／時間帯別。フェーズA-2）
 │   ├── KeepLimit.swift    … 上限判定（未満／接近80%／到達）。母数はキープ数
 │   ├── Undo.swift         … Undo 対象（最後の有効 Hit）の選定のみ
 │   ├── SizeConversion.swift … cm⇔inch 変換（丸めはプロトタイプ準拠）

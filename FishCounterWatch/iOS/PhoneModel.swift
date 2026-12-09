@@ -1,0 +1,322 @@
+import Foundation
+import FishingCore
+
+/// iPhone 側の ViewModel。Watch の `WatchSessionModel` と同じ流儀で、
+/// データの読み書きは全て FishingCore の `TripRepository` 経由に統一し、
+/// 本クラスは「表示すべき状態」のキャッシュを持つ。
+///
+/// 同期で Watch 側の変更が届いた場合も含め、画面表示・復帰・各操作のたびに
+/// `reload()` で読み直して表示と実データを一致させる。
+/// 集計そのものは Domain 層（`CatchStats` / `TripAnalytics`）の純関数の責務で、
+/// ここでは名前解決と並び替えだけを行う。
+@MainActor
+@Observable
+final class PhoneModel {
+
+    private let appModel: AppModel
+    var repository: TripRepository { appModel.repository }
+    var syncCoordinator: SyncCoordinator { appModel.syncCoordinator }
+    var startupError: String? { appModel.startupError }
+
+    /// 全釣行（開始が新しい順。論理削除済みは含まない）。
+    private(set) var trips: [Trip] = []
+    /// 釣行 ID → その釣行の Hit（論理削除済みを含む。集計は Domain 層が有効分だけ数える）。
+    private(set) var hitsByTrip: [UUID: [Hit]] = [:]
+    /// 選択候補に出せる魚種（論理削除済みを除く）。
+    private(set) var candidates: [Species] = []
+    /// 魚種 ID → 表示名（削除済み魚種の名前も解決する）。
+    private(set) var speciesNames: [UUID: String] = [:]
+    /// 場所マスタ（論理削除済みを除く）。
+    private(set) var places: [Place] = []
+    /// 場所 ID → 表示名（削除済み場所の名前も解決する）。
+    private(set) var placeNames: [UUID: String] = [:]
+    /// 魚種 ID → 累計ヒット数（頻度順ソート・設定画面の表示用）。
+    private(set) var cumulativeCounts: [UUID: Int] = [:]
+    /// 釣行 ID → 現在の魚種（進行中ミラー表示用）。
+    private(set) var currentSpeciesByTrip: [UUID: UUID] = [:]
+
+    init(appModel: AppModel) {
+        self.appModel = appModel
+        reload()
+    }
+
+    // MARK: - 読み込み
+
+    func reload() {
+        let repo = repository
+        let allTrips = (try? repo.allTrips()) ?? []
+        trips = allTrips
+
+        var hitsMap: [UUID: [Hit]] = [:]
+        var currentMap: [UUID: UUID] = [:]
+        for trip in allTrips {
+            hitsMap[trip.id] = (try? repo.hits(tripID: trip.id)) ?? []
+            if let current = try? repo.currentSpeciesID(forTrip: trip.id) {
+                currentMap[trip.id] = current
+            }
+        }
+        hitsByTrip = hitsMap
+        currentSpeciesByTrip = currentMap
+        candidates = (try? repo.speciesCandidates()) ?? []
+        places = (try? repo.places()) ?? []
+
+        let validHits = (try? repo.allValidHits()) ?? []
+        cumulativeCounts = CatchStats.countBySpecies(validHits)
+        rebuildNameCaches(validHits: validHits)
+    }
+
+    private func rebuildNameCaches(validHits: [Hit]) {
+        let repo = repository
+        var names: [UUID: String] = [:]
+        for species in candidates {
+            names[species.id] = species.name
+        }
+        // 候補に無い（削除済み）魚種の名前も、履歴表示のために解決する。
+        var unknownIDs = Set<UUID>()
+        for hit in validHits where names[hit.speciesID] == nil {
+            unknownIDs.insert(hit.speciesID)
+        }
+        for trip in trips {
+            if let current = trip.currentSpeciesID, names[current] == nil {
+                unknownIDs.insert(current)
+            }
+        }
+        for id in unknownIDs {
+            if let resolved = try? repo.speciesName(id: id) {
+                names[id] = resolved
+            }
+        }
+        speciesNames = names
+
+        var placeNameMap: [UUID: String] = [:]
+        for place in places {
+            placeNameMap[place.id] = place.name
+        }
+        for trip in trips {
+            if let placeID = trip.placeID, placeNameMap[placeID] == nil,
+               let resolved = try? repo.place(id: placeID) {
+                placeNameMap[placeID] = resolved.name
+            }
+        }
+        placeNames = placeNameMap
+    }
+
+    // MARK: - 派生値
+
+    /// 進行中の釣行（正常系では最大1件）。
+    var activeTrip: Trip? {
+        trips.first { $0.state == .active }
+    }
+
+    /// 終了済みの釣行（履歴・分析の対象）。
+    var finishedTrips: [Trip] {
+        trips.filter { $0.state == .finished }
+    }
+
+    func trip(id: UUID) -> Trip? {
+        trips.first { $0.id == id }
+    }
+
+    func hits(for tripID: UUID) -> [Hit] {
+        hitsByTrip[tripID] ?? []
+    }
+
+    func validHits(for tripID: UUID) -> [Hit] {
+        CatchStats.validHits(hits(for: tripID))
+    }
+
+    func totalCount(for trip: Trip) -> Int {
+        CatchStats.totalCount(hits(for: trip.id))
+    }
+
+    func keptCount(for trip: Trip) -> Int {
+        CatchStats.keptCount(hits(for: trip.id))
+    }
+
+    func releasedCount(for trip: Trip) -> Int {
+        CatchStats.releasedCount(hits(for: trip.id))
+    }
+
+    /// 魚種別の内訳（数の多い順、同数は名前順）。
+    func breakdown(for trip: Trip) -> [(speciesID: UUID, name: String, count: Int, keptCount: Int)] {
+        TripAnalytics.speciesBreakdown(hits: hits(for: trip.id))
+            .map { (speciesID: $0.speciesID, name: name(for: $0.speciesID), count: $0.count, keptCount: $0.keptCount) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    /// その釣行で一番釣れた魚種の名前。ヒットがなければ nil。
+    func topSpeciesName(for trip: Trip) -> String? {
+        breakdown(for: trip).first?.name
+    }
+
+    /// 魚種 ID から表示名を引く（削除済みでも解決できる）。
+    func name(for speciesID: UUID?) -> String {
+        guard let speciesID else { return "—" }
+        if let cached = speciesNames[speciesID] { return cached }
+        return (try? repository.speciesName(id: speciesID)) ?? "不明"
+    }
+
+    /// 釣行に付いた場所名。未設定は nil。
+    func placeName(for trip: Trip) -> String? {
+        guard let placeID = trip.placeID else { return nil }
+        return placeNames[placeID]
+    }
+
+    /// 並び替えた候補魚種（設定の並び順モードに従う）。
+    func orderedCandidates(mode: SpeciesSortMode) -> [Species] {
+        SpeciesOrdering.sorted(candidates, counts: cumulativeCounts, mode: mode)
+    }
+
+    /// 上限の状態（進行中ミラー・詳細の進捗表示用）。
+    func limitStatus(for trip: Trip) -> KeepLimitStatus {
+        KeepLimit.status(keptCount: keptCount(for: trip), limit: trip.keepLimit)
+    }
+
+    /// 上限の進捗（0...1）。上限なしは 0。
+    func limitProgress(for trip: Trip) -> Double {
+        guard let limit = trip.keepLimit, limit > 0 else { return 0 }
+        return min(1, Double(keptCount(for: trip)) / Double(limit))
+    }
+
+    // MARK: - 釣行・ヒットの操作（操作後は reload して表示を一致させる）
+
+    func finishTrip(_ tripID: UUID) {
+        _ = try? repository.finishTrip(tripID: tripID)
+        reload()
+    }
+
+    func deleteTrip(_ tripID: UUID) {
+        _ = try? repository.deleteTrip(tripID: tripID)
+        reload()
+    }
+
+    func updateKind(tripID: UUID, kind: TripKind) {
+        _ = try? repository.updateTripKind(tripID: tripID, kind: kind)
+        reload()
+    }
+
+    func updateMemo(tripID: UUID, memo: String) {
+        _ = try? repository.updateTripMemo(tripID: tripID, memo: memo)
+        reload()
+    }
+
+    func assignPlace(tripID: UUID, placeID: UUID?) {
+        _ = try? repository.assignPlace(placeID: placeID, toTrip: tripID)
+        reload()
+    }
+
+    /// 場所を新規作成して、そのまま釣行へ割り当てる（後付けフロー。M7b）。
+    /// 座標は釣行の開始時座標を代表点として引き継ぐ。
+    func createPlaceAndAssign(tripID: UUID, name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, let trip = trip(id: tripID) else { return }
+        do {
+            let place = try repository.createPlace(
+                name: trimmed,
+                latitude: trip.latitude,
+                longitude: trip.longitude
+            )
+            _ = try repository.assignPlace(placeID: place.id, toTrip: tripID)
+        } catch {
+            // 作成できなければ割り当ては変えない。
+        }
+        reload()
+    }
+
+    func addManualHit(tripID: UUID, speciesID: UUID, caughtAt: Date, isKept: Bool) {
+        _ = try? repository.addHit(
+            tripID: tripID, speciesID: speciesID, caughtAt: caughtAt,
+            isKept: isKept, origin: .manual
+        )
+        reload()
+    }
+
+    func deleteHit(_ hitID: UUID) {
+        _ = try? repository.deleteHit(hitID: hitID)
+        reload()
+    }
+
+    func setHitSpecies(_ hitID: UUID, speciesID: UUID) {
+        _ = try? repository.setHitSpecies(hitID: hitID, speciesID: speciesID)
+        reload()
+    }
+
+    func setHitKept(_ hitID: UUID, isKept: Bool) {
+        _ = try? repository.setHitKept(hitID: hitID, isKept: isKept)
+        reload()
+    }
+
+    func setHitSize(_ hitID: UUID, sizeCm: Double?) {
+        _ = try? repository.setHitSize(hitID: hitID, sizeCm: sizeCm)
+        reload()
+    }
+
+    /// ゼロ釣行を含む手動記録を作る。
+    ///
+    /// 開始→（場所の後付け）→（匹数分のヒットを手動追加）→終了、を
+    /// リポジトリの通常経路で通すことで、同期・集計の扱いを通常の釣行と揃える。
+    /// ヒットの時刻は開始時刻に寄せる（まとめて記録した事実の範囲）。
+    func recordManualTrip(
+        kind: TripKind,
+        startedAt: Date,
+        endedAt: Date,
+        placeID: UUID?,
+        newPlaceName: String?,
+        speciesID: UUID?,
+        count: Int
+    ) {
+        do {
+            let trip = try repository.startTrip(kind: kind, startedAt: startedAt)
+            var targetPlaceID = placeID
+            if let newPlaceName {
+                let trimmed = newPlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
+                if !trimmed.isEmpty {
+                    let place = try repository.createPlace(name: trimmed)
+                    targetPlaceID = place.id
+                }
+            }
+            if let targetPlaceID {
+                _ = try repository.assignPlace(placeID: targetPlaceID, toTrip: trip.id)
+            }
+            if count > 0, let speciesID {
+                for _ in 0..<count {
+                    _ = try repository.addHit(
+                        tripID: trip.id, speciesID: speciesID,
+                        caughtAt: startedAt, origin: .manual
+                    )
+                }
+            }
+            _ = try repository.finishTrip(tripID: trip.id, endedAt: max(endedAt, startedAt))
+        } catch {
+            // 記録できなかった場合は一覧を読み直すだけにする。
+        }
+        reload()
+    }
+
+    // MARK: - 魚種マスタ
+
+    func addSpecies(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try? repository.addSpecies(name: trimmed)
+        reload()
+    }
+
+    /// 改名。同名の別魚種がある場合はリポジトリが拒否する（false を返す）。
+    @discardableResult
+    func renameSpecies(id: UUID, to newName: String) -> Bool {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let result = try? repository.renameSpecies(id: id, to: trimmed)
+        reload()
+        return result != nil
+    }
+
+    func deleteSpecies(id: UUID) {
+        _ = try? repository.deleteSpecies(id: id)
+        reload()
+    }
+}

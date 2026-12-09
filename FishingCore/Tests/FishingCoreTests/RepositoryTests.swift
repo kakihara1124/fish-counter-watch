@@ -332,6 +332,23 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertNil(try repository.releaseMostRecentKeptHit(tripID: trip.id))
     }
 
+    func testUpdateTripKindChangesKindAndEmitsSync() throws {
+        var payloads: [SyncPayload] = []
+        repository.onRecordChange = { payloads.append($0) }
+        let trip = try repository.startTrip()
+        XCTAssertEqual(trip.kind, .boat)
+
+        // 履歴詳細での付け直し（船 → 管理釣り場）
+        let updated = try repository.updateTripKind(tripID: trip.id, kind: .pond)
+        XCTAssertEqual(updated?.kind, .pond)
+        XCTAssertEqual(try repository.trip(id: trip.id)?.kind, .pond)
+        XCTAssertTrue(payloads.contains { if case .trip(let dto) = $0 { return dto.kind == .pond } else { return false } })
+
+        // 削除済み Trip への変更は no-op
+        try repository.deleteTrip(tripID: trip.id)
+        XCTAssertNil(try repository.updateTripKind(tripID: trip.id, kind: .shore))
+    }
+
     func testUpdateTripMemoAndTideSnapshot() throws {
         let trip = try repository.startTrip()
         try repository.updateTripMemo(tripID: trip.id, memo: "風が強かった")

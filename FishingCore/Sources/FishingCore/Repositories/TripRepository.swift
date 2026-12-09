@@ -347,6 +347,20 @@ public final class TripRepository {
         return trip
     }
 
+    /// 釣行種別を変更する（事後修正。履歴詳細で船／堤防／管理釣り場を付け直す）。
+    ///
+    /// 種別は潮分析の対象判定（管理釣り場の除外）に使うため、開始時に
+    /// Watch 側で固定された値を後から直せる必要がある（フェーズA-2）。
+    @discardableResult
+    public func updateTripKind(tripID: UUID, kind: TripKind) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
+        trip.kind = kind
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
+    }
+
     /// 潮汐スナップショットを後追いで更新する（§4.3）。
     ///
     /// キャッシュ未取得で開始した釣行について、取得でき次第スナップショットを
