@@ -24,3 +24,31 @@ jobs:
         # Xcode 26（Swift 6.2）stdlib のシンボル不足で dlopen に失敗するため、
         # xcodebuild 経由で実行する（ツールチェーンのランタイムで起動される）。
         run: xcodebuild test -scheme FishingCore -destination 'platform=macOS'
+
+  build-apps:
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+      # 署名なしビルド（CI には証明書がないため）。実機・TestFlight 用の
+      # 署名ビルドは別途、開発者登録後に行う。
+      - name: Build iOS app
+        run: >
+          xcodebuild build
+          -project FishCounterWatch/FishCounterWatch.xcodeproj
+          -scheme FishCounterWatch
+          -destination 'generic/platform=iOS'
+          CODE_SIGNING_ALLOWED=NO
+      - name: Build watchOS app
+        run: >
+          xcodebuild build
+          -project FishCounterWatch/FishCounterWatch.xcodeproj
+          -scheme FishCounterWatchWatchApp
+          -destination 'generic/platform=watchOS'
+          CODE_SIGNING_ALLOWED=NO

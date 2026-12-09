@@ -1,0 +1,83 @@
+import SwiftUI
+import FishingCore
+
+/// 魚種リスト。W1B（本命選択）と W3（釣行中の切替）で共用する。
+///
+/// どちらも「登録済みの全魚種リスト」を頻度順で出す（候補制・その他ボタンは
+/// 廃止済み。2026-12-09 決定）。違いは:
+/// - W1B: 名前だけ。選ぶと W1 に戻る
+/// - W3: 魚種ごとの現在カウントつき。現在の魚種を強調し、選ぶと W2 に戻る
+struct SpeciesListView: View {
+    enum Mode {
+        case startSelection
+        case switching
+    }
+
+    var session: WatchSessionModel
+    let mode: Mode
+
+    var body: some View {
+        let palette = session.palette
+        VStack(spacing: 4) {
+            Text(mode == .startSelection ? "本命魚種を選ぶ" : "魚種を切替")
+                .font(.system(size: 12))
+                .foregroundStyle(palette.textSub)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 16)
+                .padding(.top, 4)
+
+            List {
+                ForEach(session.orderedCandidates) { species in
+                    Button {
+                        session.chooseSpecies(species.id)
+                    } label: {
+                        HStack {
+                            Text(species.name)
+                                .font(.system(size: 15, weight: .bold))
+                                .foregroundStyle(palette.textPrimary)
+                            Spacer()
+                            if mode == .switching {
+                                Text("\(session.countsBySpecies[species.id] ?? 0)匹")
+                                    .font(.system(size: 13, weight: .bold))
+                                    .monospacedDigit()
+                                    .foregroundStyle(palette.textSub)
+                            }
+                        }
+                        .padding(.vertical, 2)
+                    }
+                    .buttonStyle(.plain)
+                    .listRowBackground(rowBackground(for: species, palette: palette))
+                }
+
+                Button {
+                    session.backFromSpeciesList()
+                } label: {
+                    Text("戻る")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(palette.pillText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 4)
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 999)
+                        .fill(palette.pillFill)
+                )
+            }
+            .listStyle(.carousel)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.background.ignoresSafeArea())
+    }
+
+    /// 行の地。切替モードで「現在の魚種」の行だけ枠と地を変えて示す。
+    private func rowBackground(for species: Species, palette: WatchPalette) -> some View {
+        let isCurrent = mode == .switching && species.id == session.currentSpeciesID
+        return RoundedRectangle(cornerRadius: 12)
+            .fill(isCurrent ? palette.surfaceCurrent : palette.surface)
+            .overlay(
+                RoundedRectangle(cornerRadius: 12)
+                    .stroke(isCurrent ? palette.actionBright : palette.border, lineWidth: 1.5)
+            )
+    }
+}

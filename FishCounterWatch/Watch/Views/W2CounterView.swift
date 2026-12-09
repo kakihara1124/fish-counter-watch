@@ -1,0 +1,146 @@
+import SwiftUI
+
+/// W2 カウンター（主画面）。
+///
+/// - 主表示は「現在の魚種」の数（特大・96pt 級）。魚種ごとに 0 から数える
+/// - 総数は小さく補助表示する
+/// - +1 ボタンは画面のほぼ全面。色は上限の状態で変わる
+///   （通常=深緑／接近=琥珀／到達=赤）。見ないで押せることが最優先
+/// - リリースボタンはキープ上限 ON の釣行でのみ出す（決定事項B）
+/// - W5（上限アラート）はこの画面の上に重ねる
+struct W2CounterView: View {
+    var session: WatchSessionModel
+
+    var body: some View {
+        let palette = session.palette
+        ZStack {
+            VStack(spacing: 0) {
+                // 魚種名＋上限の状態
+                HStack(alignment: .firstTextBaseline) {
+                    Text(session.name(for: session.currentSpeciesID))
+                        .font(.system(size: 15, weight: .heavy))
+                        .foregroundStyle(palette.accent)
+                    Spacer()
+                    Text(limitLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(palette.textSub)
+                }
+                .padding(.horizontal, 16)
+                .padding(.top, 2)
+
+                // +1 本体（画面のほぼ全面がボタン）
+                Button {
+                    session.addOne()
+                } label: {
+                    VStack(spacing: 2) {
+                        HStack(alignment: .firstTextBaseline, spacing: 2) {
+                            Text("\(session.currentCount)")
+                                .font(.system(size: 96, weight: .black))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.count)
+                            Text("匹")
+                                .font(.system(size: 14))
+                                .foregroundStyle(palette.textSub)
+                        }
+                        Text("合計 \(session.totalCount) 匹")
+                            .font(.system(size: 12))
+                            .foregroundStyle(palette.textSub)
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background {
+                        RadialGradient(
+                            colors: palette.plusOneGradient(status: session.limitStatus),
+                            center: UnitPoint(x: 0.5, y: 0.38),
+                            startRadius: 4,
+                            endRadius: 190
+                        )
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+
+                // 上限の進捗（キープ数基準。上限 ON の釣行のみ）
+                if session.hasLimit {
+                    GeometryReader { proxy in
+                        ZStack(alignment: .leading) {
+                            Rectangle()
+                                .fill(palette.progressTrack)
+                            Rectangle()
+                                .fill(palette.progressColor(status: session.limitStatus))
+                                .frame(width: proxy.size.width * session.limitProgress)
+                        }
+                    }
+                    .frame(height: 5)
+                }
+
+                // 下段ボタン（戻す／リリース／魚種／終了）
+                HStack(spacing: 6) {
+                    barButton("戻す", fill: palette.undoFill, text: palette.warn, palette: palette) {
+                        session.undo()
+                    }
+                    if session.hasLimit {
+                        barButton("リリース", fill: palette.pillFill, text: palette.pillText, palette: palette) {
+                            session.release()
+                        }
+                    }
+                    barButton("魚種", fill: palette.pillFill, text: palette.pillText, palette: palette) {
+                        session.goToSwitchSpecies()
+                    }
+                    barButton("終了", fill: palette.pillFill, text: palette.pillText, palette: palette) {
+                        session.goToFinish()
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .background(palette.background.ignoresSafeArea())
+
+            // 節目・Undo の一瞬表示
+            if let message = session.flashMessage {
+                VStack {
+                    Text(message)
+                        .font(.system(size: 16, weight: .black))
+                        .foregroundStyle(Color(fcHex: 0x241A00))
+                        .padding(.horizontal, 16)
+                        .padding(.vertical, 8)
+                        .background(palette.warn, in: Capsule())
+                        .padding(.top, 30)
+                    Spacer()
+                }
+                .transition(.opacity)
+            }
+
+            // W5 上限アラート（重ねて表示）
+            if session.showLimitAlert {
+                W5LimitAlertView(session: session)
+            }
+        }
+        .animation(.easeOut(duration: 0.2), value: session.flashMessage)
+    }
+
+    /// 右上の上限表示（上限OFF／キープ数／上限到達）。
+    private var limitLabel: String {
+        guard let limit = session.trip?.keepLimit else { return "上限OFF" }
+        if session.limitStatus == .reached { return "上限到達" }
+        return "キープ \(session.keptCount)/\(limit)"
+    }
+
+    private func barButton(
+        _ label: String,
+        fill: Color,
+        text: Color,
+        palette: WatchPalette,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            Text(label)
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(text)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 9)
+                .background(fill, in: Capsule())
+        }
+        .buttonStyle(.plain)
+    }
+}

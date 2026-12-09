@@ -1,0 +1,384 @@
+import Foundation
+import FishingCore
+
+/// Watch 側の画面状態と操作を束ねる ViewModel。
+///
+/// データの読み書きは全て FishingCore の `TripRepository` 経由（操作のたびに
+/// 即時 save される）。本クラスは「いま表示すべき状態」のキャッシュを持ち、
+/// 操作のたびにリポジトリから読み直して、表示と実データを一致させる。
+///
+/// 画面遷移は状態機械で管理する（IA の遷移原則）:
+/// - 起動時、釣行中なら即 W2（開始済みを思い出させない）
+/// - W2 から行けるのは W3（魚種切替）と W4（終了）だけ
+/// - W5 は W2 の上に重なるアラート（独立画面ではない）
+@MainActor
+@Observable
+final class WatchSessionModel {
+
+    /// Watch の画面（W5 はオーバーレイのため含まない）。
+    enum Screen {
+        case start          // W1 釣行開始
+        case startSpecies   // W1B 本命選択（全魚種リスト）
+        case counter        // W2 カウンター
+        case switchSpecies  // W3 魚種切替（全魚種リスト＋現在数）
+        case finish         // W4 終了確認
+    }
+
+    private let appModel: AppModel
+    private var repository: TripRepository { appModel.repository }
+
+    // MARK: - 表示状態
+
+    private(set) var screen: Screen = .start
+    /// 選択候補に出せる魚種（論理削除済みを除く）。
+    private(set) var candidates: [Species] = []
+    /// 進行中の釣行。nil は「釣行していない」。
+    private(set) var trip: Trip?
+    /// 現在の釣行の Hit（論理削除済みを含む。集計は Domain 層が有効分だけ数える）。
+    private(set) var hits: [Hit] = []
+    /// 現在の魚種（カウンター主表示の魚種）。釣行中のみ意味を持つ。
+    private(set) var currentSpeciesID: UUID?
+    /// 魚種 ID → 表示名のキャッシュ（削除済み魚種の名前も解決する）。
+    private(set) var speciesNames: [UUID: String] = [:]
+    /// 現在の釣行を除いた累計ヒット数（頻度順ソート用）。
+    private var cumulativeCounts: [UUID: Int] = [:]
+
+    // W1 の入力状態
+    /// 本命魚種（開始時に選ばれている魚種）。
+    var selectedSpeciesID: UUID?
+    /// キープ上限を使うか。既定は OFF（要件定義の決定）。釣行ごとに W1 で決める。
+    var limitEnabled = false
+    /// キープ上限の値。前回の値だけは復元する（ON/OFF は毎回 OFF 既定）。
+    var limitValue = 10
+
+    // フィードバック表示
+    /// W5 上限アラートを表示するか。
+    private(set) var showLimitAlert = false
+    /// 節目・Undo の一瞬表示メッセージ。
+    private(set) var flashMessage: String?
+    private var flashToken = 0
+
+    /// 夜間表示かどうか（設定は端末ローカル。NightMode 参照）。
+    private(set) var isNight = NightMode.isNight()
+
+    init(appModel: AppModel) {
+        self.appModel = appModel
+        let savedLimit = UserDefaults.standard.integer(forKey: "watch.lastLimitValue")
+        if savedLimit > 0 {
+            limitValue = savedLimit
+        }
+    }
+
+    // MARK: - 派生値
+
+    var palette: WatchPalette { WatchPalette(isNight: isNight) }
+
+    /// 総数（上がった数。リリース込み）。
+    var totalCount: Int { CatchStats.totalCount(hits) }
+    /// キープ数（上限判定の母数）。
+    var keptCount: Int { CatchStats.keptCount(hits) }
+    /// 魚種別カウント（現在の釣行）。
+    var countsBySpecies: [UUID: Int] { CatchStats.countBySpecies(hits) }
+    /// 現在の魚種の数（カウンター主表示。魚種ごとに 0 から）。
+    var currentCount: Int {
+        currentSpeciesID.map { CatchStats.count(hits, forSpecies: $0) } ?? 0
+    }
+    /// この釣行に上限があるか。
+    var hasLimit: Bool { trip?.keepLimit != nil }
+    /// 上限の状態（未満／接近／到達）。
+    var limitStatus: KeepLimitStatus {
+        KeepLimit.status(keptCount: keptCount, limit: trip?.keepLimit)
+    }
+    /// 上限までの残りキープ数。制限なしなら nil。
+    var remainingToLimit: Int? {
+        KeepLimit.remaining(keptCount: keptCount, limit: trip?.keepLimit)
+    }
+    /// 上限の進捗（0...1）。
+    var limitProgress: Double {
+        guard let limit = trip?.keepLimit, limit > 0 else { return 0 }
+        return min(1, Double(keptCount) / Double(limit))
+    }
+
+    /// 頻度順（累計ヒット数の多い順）に並べた候補。
+    /// 累計には現在の釣行分も含める（表示順の材料であり、表示カウントとは別）。
+    var orderedCandidates: [Species] {
+        var counts = cumulativeCounts
+        for (id, count) in countsBySpecies {
+            counts[id, default: 0] += count
+        }
+        return SpeciesOrdering.sorted(candidates, counts: counts, mode: .frequency)
+    }
+
+    /// W4 の魚種別内訳（数の多い順、同数は名前順）。
+    var breakdown: [(speciesID: UUID, name: String, count: Int)] {
+        countsBySpecies
+            .map { (speciesID: $0.key, name: name(for: $0.key), count: $0.value) }
+            .sorted { lhs, rhs in
+                if lhs.count != rhs.count { return lhs.count > rhs.count }
+                return lhs.name.localizedStandardCompare(rhs.name) == .orderedAscending
+            }
+    }
+
+    /// 魚種 ID から表示名を引く（削除済みでも解決できる）。
+    func name(for id: UUID?) -> String {
+        guard let id else { return "—" }
+        if let cached = speciesNames[id] { return cached }
+        return (try? repository.speciesName(id: id)) ?? "不明"
+    }
+
+    // MARK: - 起動・復元
+
+    /// 起動時の初期化。候補の読み込みと、進行中 Trip の復元を行う。
+    /// 釣行中なら起動直後に W2 を表示する（IA の遷移原則）。
+    func bootstrap() {
+        reloadCandidates()
+        restoreActiveTrip()
+        refreshCumulativeCounts()
+        refreshNight()
+        if selectedSpeciesID == nil {
+            selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
+        }
+        if trip != nil {
+            screen = .counter
+        }
+    }
+
+    /// 夜間判定を再評価する（自動モードの時刻跨ぎ・復帰時に呼ぶ）。
+    func refreshNight() {
+        isNight = NightMode.isNight()
+    }
+
+    private func restoreActiveTrip() {
+        guard let active = try? repository.activeTrip() else { return }
+        trip = active
+        reloadTripData()
+    }
+
+    private func reloadCandidates() {
+        candidates = (try? repository.speciesCandidates()) ?? []
+        rebuildNameCache()
+    }
+
+    private func reloadTripData() {
+        guard let trip else {
+            hits = []
+            currentSpeciesID = nil
+            return
+        }
+        hits = (try? repository.hits(tripID: trip.id)) ?? []
+        currentSpeciesID = try? repository.currentSpeciesID(forTrip: trip.id)
+        rebuildNameCache()
+    }
+
+    private func refreshCumulativeCounts() {
+        let all = (try? repository.allValidHits()) ?? []
+        var counts = CatchStats.countBySpecies(all)
+        // 現在の釣行分は orderedCandidates 側で加算するため、ここでは差し引く。
+        for (id, count) in countsBySpecies {
+            counts[id, default: 0] -= count
+        }
+        cumulativeCounts = counts
+    }
+
+    private func rebuildNameCache() {
+        var map: [UUID: String] = [:]
+        for species in candidates {
+            map[species.id] = species.name
+        }
+        for hit in hits where map[hit.speciesID] == nil {
+            if let resolved = try? repository.speciesName(id: hit.speciesID) {
+                map[hit.speciesID] = resolved
+            }
+        }
+        if let current = currentSpeciesID, map[current] == nil,
+           let resolved = try? repository.speciesName(id: current) {
+            map[current] = resolved
+        }
+        speciesNames = map
+    }
+
+    // MARK: - 画面遷移（振動はさせない）
+
+    func goToStartSpecies() {
+        reloadCandidates()
+        screen = .startSpecies
+    }
+
+    func goToSwitchSpecies() {
+        reloadCandidates()
+        screen = .switchSpecies
+    }
+
+    func goToFinish() {
+        screen = .finish
+    }
+
+    func backToCounter() {
+        screen = .counter
+    }
+
+    /// 魚種リストから戻る（W1B → W1、W3 → W2）。
+    func backFromSpeciesList() {
+        screen = (screen == .startSpecies) ? .start : .counter
+    }
+
+    // MARK: - W1: 釣行開始
+
+    /// 上限ステッパー。OFF のまま触ったら自動で ON にする
+    /// （プロトタイプで確定した挙動: OFF でもステッパーは効く）。
+    func stepLimit(_ delta: Int) {
+        if !limitEnabled {
+            limitEnabled = true
+        }
+        limitValue = min(999, max(1, limitValue + delta))
+    }
+
+    /// 釣行を開始する。振動はさせない（画面遷移扱い）。
+    ///
+    /// GPS 座標は開始時に自動記録する設計（要件 M7 系）だが、位置情報の
+    /// 許可フローは本フェーズの対象外のため nil で開始する
+    /// （リポジトリは nil を「取得できなかった」として扱う）。
+    func startTrip() {
+        guard let speciesID = selectedSpeciesID else { return }
+        UserDefaults.standard.set(limitValue, forKey: "watch.lastLimitValue")
+        do {
+            let newTrip = try repository.startTrip(
+                kind: .boat,
+                keepLimit: limitEnabled ? limitValue : nil,
+                currentSpeciesID: speciesID
+            )
+            trip = newTrip
+            hits = []
+            currentSpeciesID = speciesID
+            saveLastUsedSpecies(speciesID)
+            rebuildNameCache()
+            screen = .counter
+        } catch {
+            // 開始できない場合は W1 に留まる（現場では再タップが最速の復旧）。
+        }
+    }
+
+    // MARK: - W1B / W3: 魚種の選択・切替（振動はさせない）
+
+    func chooseSpecies(_ id: UUID) {
+        switch screen {
+        case .startSpecies:
+            selectedSpeciesID = id
+            screen = .start
+        case .switchSpecies:
+            guard let trip else {
+                screen = .counter
+                return
+            }
+            _ = try? repository.setCurrentSpecies(tripID: trip.id, speciesID: id)
+            reloadTripData()
+            screen = .counter
+        default:
+            break
+        }
+    }
+
+    // MARK: - W2: カウント操作
+
+    /// +1（ネットイン／船に上がった瞬間に押す。上がった数だけを数える）。
+    ///
+    /// 振動の振り分け:
+    /// - 上限に新たに到達 → 最も強い振動＋W5 アラート
+    /// - 魚種ごとの10匹節目 → 強い振動＋一瞬表示
+    /// - それ以外 → 通常の登録振動
+    func addOne() {
+        guard let trip, let speciesID = currentSpeciesID else { return }
+        let statusBefore = limitStatus
+        do {
+            _ = try repository.addHit(tripID: trip.id, speciesID: speciesID, origin: .watch)
+        } catch {
+            return
+        }
+        reloadTripData()
+        if limitStatus == .reached && statusBefore != .reached {
+            Haptics.limitReached()
+            showLimitAlert = true
+        } else if Milestone.isMilestone(speciesCount: currentCount) {
+            Haptics.milestone()
+            flash("\(currentCount)匹 到達！")
+        } else {
+            Haptics.countRegistered()
+        }
+    }
+
+    /// Undo: 最後の有効 Hit を取り消す。減った魚種名を一瞬表示する
+    /// （要件定義の決定）。振動はさせない。
+    func undo() {
+        guard let trip else { return }
+        do {
+            if let removed = try repository.undoLastHit(tripID: trip.id) {
+                reloadTripData()
+                flash("\(name(for: removed.speciesID)) を戻しました")
+            }
+        } catch {
+            // 取り消すものがない場合は何もしない。
+        }
+    }
+
+    /// 直近のキープ中 Hit をリリースにする（上限 ON の釣行のみ表示される操作）。
+    /// 総数は変わらず、キープ数だけが減る。振動はさせない。
+    func release() {
+        guard let trip else { return }
+        _ = try? repository.releaseMostRecentKeptHit(tripID: trip.id)
+        reloadTripData()
+    }
+
+    // MARK: - W5: 上限アラート
+
+    /// 「カウントをつづける」: アラートを閉じて W2 に戻る。
+    /// 上限到達のままなので、次に到達し直す（リリース→再到達）まで再表示しない。
+    func dismissLimitAlert() {
+        showLimitAlert = false
+    }
+
+    /// 「釣行を終了する」: アラートを閉じて W4 へ。
+    func finishFromLimitAlert() {
+        showLimitAlert = false
+        screen = .finish
+    }
+
+    // MARK: - W4: 終了
+
+    /// 終了を確定する。振動はさせない。
+    /// 次回の W1 の本命は、今回最後に使った魚種を引き継ぐ（前回記憶の原則）。
+    func confirmFinish() {
+        guard let trip else { return }
+        _ = try? repository.finishTrip(tripID: trip.id)
+        if let speciesID = currentSpeciesID {
+            saveLastUsedSpecies(speciesID)
+        }
+        self.trip = nil
+        hits = []
+        currentSpeciesID = nil
+        showLimitAlert = false
+        flashMessage = nil
+        selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
+        screen = .start
+    }
+
+    // MARK: - 内部
+
+    private func flash(_ message: String) {
+        flashMessage = message
+        flashToken += 1
+        let token = flashToken
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(1.6))
+            guard let self, self.flashToken == token else { return }
+            self.flashMessage = nil
+        }
+    }
+
+    private func lastUsedSpeciesID() -> UUID? {
+        UserDefaults.standard.string(forKey: "watch.lastSpeciesID").flatMap(UUID.init(uuidString:))
+    }
+
+    private func saveLastUsedSpecies(_ id: UUID) {
+        UserDefaults.standard.set(id.uuidString, forKey: "watch.lastSpeciesID")
+    }
+}
