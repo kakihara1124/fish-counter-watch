@@ -20,4 +20,7 @@ jobs:
           xcodebuild -version
       - name: Run FishingCore tests
         working-directory: FishingCore
-        run: swift test
+        # swift test 直実行だとテストバンドルが OS 標準の Swift ランタイムで起動し、
+        # Xcode 26（Swift 6.2）stdlib のシンボル不足で dlopen に失敗するため、
+        # xcodebuild 経由で実行する（ツールチェーンのランタイムで起動される）。
+        run: xcodebuild test -scheme FishingCore -destination 'platform=macOS'
