@@ -26,6 +26,31 @@ struct SpeciesListView: View {
                 .padding(.horizontal, 16)
                 .padding(.top, 4)
 
+            if session.orderedCandidates.isEmpty {
+                // 魚種が1件もない場合の案内（レビュー 中-4）。
+                // 理由と次のアクションを最小限の文言で出す。
+                VStack(spacing: 10) {
+                    Spacer()
+                    Text("魚種がまだ登録されていません。iPhone側で魚種が登録されると表示されます")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.textSub)
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal, 16)
+                    Button {
+                        session.backFromSpeciesList()
+                    } label: {
+                        Text("戻る")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(palette.pillText)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 8)
+                            .background(palette.pillFill, in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    Spacer()
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
             List {
                 ForEach(session.orderedCandidates) { species in
                     Button {
@@ -65,6 +90,7 @@ struct SpeciesListView: View {
                 )
             }
             .listStyle(.carousel)
+            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())

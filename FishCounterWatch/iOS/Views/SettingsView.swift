@@ -66,7 +66,7 @@ struct SettingsView: View {
         } header: {
             Text("魚種マスタ").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("改名は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。")
+            Text("改名は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。並び順は Watch の魚種リストにも反映されます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
@@ -165,7 +165,7 @@ struct SettingsView: View {
         } header: {
             Text("キープ上限").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("既定はOFFです。釣行ごとに開始画面でも切り替えられます。")
+            Text("既定はOFFです。この既定値は Watch の開始画面に反映されます。釣行ごとに開始画面でも切り替えられます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
@@ -191,7 +191,7 @@ struct SettingsView: View {
         } header: {
             Text("表示・単位").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("サイズの保存データはcmで保持し、表示と入力だけを切り替えます。夜間モードの設定は端末ごとに保持します。")
+            Text("サイズの保存データはcmで保持し、表示と入力だけを切り替えます。夜間モードは Watch の表示にも反映されます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }

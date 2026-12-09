@@ -3,18 +3,19 @@ import FishingCore
 
 /// iPhone 側の設定キー（UserDefaults）。
 ///
-/// アプリ設定の iPhone → Watch 配信は後続フェーズ（FishingCore README 参照）のため、
-/// 当面は端末ローカルの UserDefaults に持つ。キーは Shared の NightMode と
-/// 同じ `settings.` 接頭辞で揃える。
+/// 実体は Shared の `AppSettingsKeys`（iPhone / Watch 共通定義）へのエイリアス。
+/// 上限の既定値・夜間モード・魚種の並び順は `AppSettings` として
+/// Watch へ配信される（`AppSettingsSync` / `AppModel` の配線を参照）。
+/// サイズ単位だけは iPhone ローカルの表示・入力用で、配信対象外。
 enum PhoneSettingsKey {
     /// サイズの表示・入力単位（SizeUnit の rawValue）。
-    static let sizeUnit = "settings.sizeUnit"
+    static let sizeUnit = AppSettingsKeys.sizeUnit
     /// キープ上限アラートの既定 ON/OFF（既定は OFF。要件 S1 の決定）。
-    static let keepLimitDefaultEnabled = "settings.keepLimitDefaultEnabled"
+    static let keepLimitDefaultEnabled = AppSettingsKeys.keepLimitDefaultEnabled
     /// キープ上限の既定値（匹）。
-    static let keepLimitDefaultValue = "settings.keepLimitDefaultValue"
+    static let keepLimitDefaultValue = AppSettingsKeys.keepLimitDefaultValue
     /// 魚種リストの並び順（SpeciesSortMode の rawValue）。
-    static let speciesSortMode = "settings.speciesSortMode"
+    static let speciesSortMode = AppSettingsKeys.speciesSortMode
 }
 
 extension TripKind {

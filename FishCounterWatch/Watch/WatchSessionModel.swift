@@ -26,6 +26,8 @@ final class WatchSessionModel {
 
     private let appModel: AppModel
     private var repository: TripRepository { appModel.repository }
+    /// 開始時 GPS の取得（M7b）。開始はブロックせず、取れたら後追い保存する。
+    private let locationProvider = WatchLocationProvider()
 
     // MARK: - 表示状態
 
@@ -51,9 +53,14 @@ final class WatchSessionModel {
     /// キープ上限の値。前回の値だけは復元する（ON/OFF は毎回 OFF 既定）。
     var limitValue = 10
 
+    /// 魚種リストの並び順（配信があれば配信値、無ければ頻度順）。
+    private(set) var sortMode: SpeciesSortMode = .frequency
+
     // フィードバック表示
     /// W5 上限アラートを表示するか。
     private(set) var showLimitAlert = false
+    /// 初回開始時の位置情報の説明シートを表示するか（W1 がシートとして出す）。
+    var showLocationExplanation = false
     /// 節目・Undo の一瞬表示メッセージ。
     private(set) var flashMessage: String?
     private var flashToken = 0
@@ -106,7 +113,7 @@ final class WatchSessionModel {
         for (id, count) in countsBySpecies {
             counts[id, default: 0] += count
         }
-        return SpeciesOrdering.sorted(candidates, counts: counts, mode: .frequency)
+        return SpeciesOrdering.sorted(candidates, counts: counts, mode: sortMode)
     }
 
     /// W4 の魚種別内訳（数の多い順、同数は名前順）。
@@ -134,6 +141,7 @@ final class WatchSessionModel {
         reloadCandidates()
         restoreActiveTrip()
         refreshCumulativeCounts()
+        applyStartDefaults()
         refreshNight()
         if selectedSpeciesID == nil {
             selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
@@ -146,6 +154,32 @@ final class WatchSessionModel {
     /// 夜間判定を再評価する（自動モードの時刻跨ぎ・復帰時に呼ぶ）。
     func refreshNight() {
         isNight = NightMode.isNight()
+    }
+
+    /// 配信された設定を W1 の初期値・並び順へ反映し直す（復帰時に呼ぶ）。
+    /// 設定は iPhone 側でいつ変わるか分からないため、表示の節目で読み直す。
+    func refreshDeliveredSettings() {
+        applyStartDefaults()
+        refreshNight()
+    }
+
+    /// W1 の初期状態を解決する: 配信された設定を優先し、無ければ端末
+    /// ローカルの前回値にフォールバックする（`TripStartDefaults` が規則）。
+    /// 釣行中は W1 を表示しないため、開始前の値だけを触る。
+    private func applyStartDefaults() {
+        let delivered = DeliveredSettings.current
+        let initial = TripStartDefaults.initialLimit(
+            delivered: delivered,
+            lastUsedValue: savedLastLimitValue()
+        )
+        limitEnabled = initial.enabled
+        limitValue = initial.value
+        sortMode = TripStartDefaults.sortMode(delivered: delivered)
+    }
+
+    private func savedLastLimitValue() -> Int? {
+        let saved = UserDefaults.standard.integer(forKey: "watch.lastLimitValue")
+        return saved > 0 ? saved : nil
     }
 
     private func restoreActiveTrip() {
@@ -235,15 +269,61 @@ final class WatchSessionModel {
 
     /// 釣行を開始する。振動はさせない（画面遷移扱い）。
     ///
-    /// GPS 座標は開始時に自動記録する設計（要件 M7 系）だが、位置情報の
-    /// 許可フローは本フェーズの対象外のため nil で開始する
-    /// （リポジトリは nil を「取得できなかった」として扱う）。
+    /// 初回のみ、開始の前に位置情報の説明シートを挟む（要件 M7b の
+    /// 許可フロー: 文脈付きの説明 → OS の許可）。シートを出した場合は
+    /// 開始を保留し、シート側の選択（`confirmLocationExplanation` /
+    /// `startWithoutLocation`）で実際の開始に進む。
     func startTrip() {
+        guard selectedSpeciesID != nil else { return }
+        if needsLocationExplanation {
+            showLocationExplanation = true
+            return
+        }
+        performStartTrip()
+    }
+
+    /// 説明シートで「許可して開始」を選んだ場合。OS の許可を求めてから開始する。
+    /// 許可ダイアログの応答は待たずに開始し、座標は許可が下り次第
+    /// `WatchLocationProvider` が取得して後追いで保存する。
+    func confirmLocationExplanation() {
+        markLocationExplained()
+        showLocationExplanation = false
+        locationProvider.requestAuthorization()
+        performStartTrip()
+    }
+
+    /// 説明シートで「許可しないで開始」を選んだ場合。許可は求めず、
+    /// 座標なしで開始する（拒否でも全機能が使える、という決定どおり）。
+    func startWithoutLocation() {
+        markLocationExplained()
+        showLocationExplanation = false
+        performStartTrip()
+    }
+
+    /// 説明シートが閉じられた（下スワイプ等）場合。開始は保留のまま W1 に留まる。
+    func cancelLocationExplanation() {
+        showLocationExplanation = false
+    }
+
+    /// 説明シートを出すべきか: 許可が未決定で、まだ説明を出していない初回のみ。
+    private var needsLocationExplanation: Bool {
+        locationProvider.authorization == .notDetermined
+            && !UserDefaults.standard.bool(forKey: "watch.locationExplained")
+    }
+
+    private func markLocationExplained() {
+        UserDefaults.standard.set(true, forKey: "watch.locationExplained")
+    }
+
+    /// 実際の開始処理。種別は前回使った種別を引き継ぐ（初回のみ船。
+    /// レビュー 中-2）。変更は iPhone の履歴詳細から従来どおり可能。
+    private func performStartTrip() {
         guard let speciesID = selectedSpeciesID else { return }
         UserDefaults.standard.set(limitValue, forKey: "watch.lastLimitValue")
+        let kind = TripStartDefaults.defaultKind(lastUsed: lastUsedKind())
         do {
             let newTrip = try repository.startTrip(
-                kind: .boat,
+                kind: kind,
                 keepLimit: limitEnabled ? limitValue : nil,
                 currentSpeciesID: speciesID
             )
@@ -251,10 +331,31 @@ final class WatchSessionModel {
             hits = []
             currentSpeciesID = speciesID
             saveLastUsedSpecies(speciesID)
+            saveLastUsedKind(kind)
             rebuildNameCache()
             screen = .counter
+            captureStartLocation(for: newTrip.id)
         } catch {
             // 開始できない場合は W1 に留まる（現場では再タップが最速の復旧）。
+        }
+    }
+
+    /// 開始時の GPS 座標を1回取得し、取れたら Trip へ後追い保存する（M7b）。
+    ///
+    /// 開始はブロックしない。許可が無い・取得に失敗した場合は座標なしの
+    /// まま釣行を続ける。座標は端末内のみに保存され、共有画像・CSV には
+    /// 含まれない（プライバシーポリシー草案どおり）。
+    private func captureStartLocation(for tripID: UUID) {
+        locationProvider.requestSingleFix { [weak self] coordinate in
+            guard let self, let coordinate else { return }
+            _ = try? self.repository.updateTripCoordinates(
+                tripID: tripID,
+                latitude: coordinate.latitude,
+                longitude: coordinate.longitude
+            )
+            if self.trip?.id == tripID {
+                self.trip = try? self.repository.trip(id: tripID)
+            }
         }
     }
 
@@ -300,7 +401,7 @@ final class WatchSessionModel {
             showLimitAlert = true
         } else if Milestone.isMilestone(speciesCount: currentCount) {
             Haptics.milestone()
-            flash("\(currentCount)匹 到達！")
+            flash("\(name(for: speciesID)) \(currentCount)匹 到達！")
         } else {
             Haptics.countRegistered()
         }
@@ -358,6 +459,8 @@ final class WatchSessionModel {
         showLimitAlert = false
         flashMessage = nil
         selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
+        // 次回の W1 は配信設定込みの初期値で開く。
+        applyStartDefaults()
         screen = .start
     }
 
@@ -380,5 +483,14 @@ final class WatchSessionModel {
 
     private func saveLastUsedSpecies(_ id: UUID) {
         UserDefaults.standard.set(id.uuidString, forKey: "watch.lastSpeciesID")
+    }
+
+    private func lastUsedKind() -> TripKind? {
+        UserDefaults.standard.string(forKey: "watch.lastTripKind")
+            .flatMap(TripKind.init(rawValue:))
+    }
+
+    private func saveLastUsedKind(_ kind: TripKind) {
+        UserDefaults.standard.set(kind.rawValue, forKey: "watch.lastTripKind")
     }
 }

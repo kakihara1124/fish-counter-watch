@@ -211,7 +211,7 @@ struct TripDetailView: View {
             }
 
             if trip.latitude != nil, trip.longitude != nil {
-                Text("開始時の座標は記録済みです（端末内のみ）")
+                Text("GPS記録あり（開始時の座標は端末内のみに保存されています）")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()

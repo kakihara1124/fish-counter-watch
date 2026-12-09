@@ -36,6 +36,11 @@ final class AppModel {
     let repository: TripRepository
     /// 同期コーディネータ。**本クラスが強参照で保持する**（上記 N-1 の所有パターン）。
     let syncCoordinator: SyncCoordinator
+    /// 設定配信チャネル（applicationContext）。iPhone はここから設定を送り、
+    /// Watch はここで受け取る。transport 本体は Coordinator と共有する1本。
+    private let settingsChannel: MainQueueSyncTransport
+    /// iPhone 側: 設定の変更を検知して再送するための監視トークン。
+    private var defaultsObserver: NSObjectProtocol?
     /// 永続ストアを開けずインメモリにフォールバックした場合のエラー内容（診断用）。
     private(set) var startupError: String?
 
@@ -57,6 +62,7 @@ final class AppModel {
         self.repository = repository
 
         let transport = MainQueueSyncTransport(inner: WatchConnectivityTransport())
+        self.settingsChannel = transport
         let coordinator = SyncCoordinator(
             repository: repository,
             transport: transport,
@@ -65,8 +71,43 @@ final class AppModel {
         self.syncCoordinator = coordinator
         coordinator.start()
 
+        setupSettingsDelivery()
+
         seedSpeciesIfNeeded()
     }
+
+    /// アプリ設定の iPhone → Watch 配信の配線（フェーズA残作業・レビュー 中-1）。
+    ///
+    /// - Watch: 受信したペイロードを `DeliveredSettings` に保存するだけ。
+    ///   W1 の初期値・並び順・夜間判定は表示のたびにそこを読む
+    /// - iPhone: 現在の設定を組み立てて送る。設定画面は UserDefaults に
+    ///   書くだけなので、変更の検知は UserDefaults の変更通知に寄せ、
+    ///   対象キーを含む変更で送り直す（再送は冪等で安価）
+    private func setupSettingsDelivery() {
+        #if os(watchOS)
+        settingsChannel.onReceiveSettings = { data in
+            DeliveredSettings.store(data)
+        }
+        #elseif os(iOS)
+        publishAppSettings()
+        defaultsObserver = NotificationCenter.default.addObserver(
+            forName: UserDefaults.didChangeNotification,
+            object: UserDefaults.standard,
+            queue: .main
+        ) { [weak self] _ in
+            self?.publishAppSettings()
+        }
+        #endif
+    }
+
+    #if os(iOS)
+    /// 現在の設定を Watch へ送り直す（iPhone 側のみ）。
+    private func publishAppSettings() {
+        if let data = PhoneAppSettings.current().encodedData() {
+            settingsChannel.publishSettings(data)
+        }
+    }
+    #endif
 
     /// 同期イベントに載せる端末識別子。端末ごとに1つ発番して使い回す。
     private static func syncDeviceID() -> String {

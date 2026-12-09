@@ -41,6 +41,15 @@ struct W1StartView: View {
                 .buttonStyle(.plain)
             }
 
+            // 魚種がまだ届いていないときの案内（レビュー 中-4）。
+            // 理由と次のアクションを最小限の文言で出す。
+            if session.candidates.isEmpty {
+                Text("iPhoneでアプリを開くと魚種が届きます")
+                    .font(.system(size: 11))
+                    .foregroundStyle(palette.textSub)
+                    .multilineTextAlignment(.center)
+            }
+
             // キープ上限（OFF 既定。ステッパーは OFF でも効き、触ると自動 ON）
             HStack(spacing: 6) {
                 Text("キープ上限")
@@ -83,6 +92,9 @@ struct W1StartView: View {
         .padding(.horizontal, 14)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
+        .sheet(isPresented: $session.showLocationExplanation) {
+            LocationExplanationView(session: session)
+        }
     }
 
     private func stepperButton(
@@ -98,5 +110,58 @@ struct W1StartView: View {
                 .background(palette.stepperFill, in: Circle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// 位置情報の説明シート（初回の釣行開始時のみ、OS の許可ダイアログの前に出す）。
+///
+/// 文脈付きで「何のために・どこに保存され・許可しなくても使える」を伝え、
+/// 選択に応じて開始へ進む（プライバシーポリシー草案の文言に合わせる）。
+struct LocationExplanationView: View {
+    var session: WatchSessionModel
+
+    var body: some View {
+        let palette = session.palette
+        ScrollView {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("開始時の場所を記録します")
+                    .font(.system(size: 15, weight: .heavy))
+                    .foregroundStyle(palette.textPrimary)
+                Text("釣行の記録に場所を残すため、開始時に現在地を1回だけ記録します。座標はこの端末の中だけに保存され、外に送られることはありません。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSub)
+                Text("許可しなくても釣行は始められます。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSub)
+
+                Button {
+                    session.confirmLocationExplanation()
+                } label: {
+                    Text("許可して開始")
+                        .font(.system(size: 15, weight: .black))
+                        .foregroundStyle(palette.actionText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12))
+                }
+                .buttonStyle(.plain)
+
+                Button {
+                    session.startWithoutLocation()
+                } label: {
+                    Text("許可しないで開始")
+                        .font(.system(size: 13, weight: .bold))
+                        .foregroundStyle(palette.pillText)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 9)
+                        .background(palette.pillFill, in: Capsule())
+                }
+                .buttonStyle(.plain)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(palette.background.ignoresSafeArea())
     }
 }

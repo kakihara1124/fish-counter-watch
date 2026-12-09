@@ -11,6 +11,9 @@ import SwiftUI
 struct W2CounterView: View {
     var session: WatchSessionModel
 
+    /// +1 のたびに数字を軽く拡大して戻す（プロトタイプの pop。波紋は付けない）。
+    @State private var countScale: CGFloat = 1
+
     var body: some View {
         let palette = session.palette
         ZStack {
@@ -38,6 +41,7 @@ struct W2CounterView: View {
                                 .font(.system(size: 96, weight: .black))
                                 .monospacedDigit()
                                 .foregroundStyle(palette.count)
+                                .scaleEffect(countScale)
                             Text("匹")
                                 .font(.system(size: 14))
                                 .foregroundStyle(palette.textSub)
@@ -57,7 +61,15 @@ struct W2CounterView: View {
                     }
                     .contentShape(Rectangle())
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(PlusOneButtonStyle())
+                .onChange(of: session.currentCount) { _, _ in
+                    // カウントが増えたら数字を一瞬だけ膨らませて戻す。
+                    // Undo で減った場合も同じ動きでよい（変化の可視化が目的）。
+                    countScale = 1.15
+                    withAnimation(.easeOut(duration: 0.22)) {
+                        countScale = 1
+                    }
+                }
 
                 // 上限の進捗（キープ数基準。上限 ON の釣行のみ）
                 if session.hasLimit {
@@ -142,5 +154,16 @@ struct W2CounterView: View {
                 .background(fill, in: Capsule())
         }
         .buttonStyle(.plain)
+    }
+}
+
+/// +1 ボタンの押下フィードバック。押している間だけ僅かに縮小・減光し、
+/// 「押せた」ことを視覚でも返す（振動に気づきにくい状況の補助。
+/// レビュー 小-2。プロトタイプの :active 変化に相当）。
+private struct PlusOneButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .opacity(configuration.isPressed ? 0.85 : 1)
+            .scaleEffect(configuration.isPressed ? 0.985 : 1)
     }
 }

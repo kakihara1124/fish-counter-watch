@@ -24,9 +24,9 @@ struct WatchRootView: View {
             }
         }
         .onChange(of: scenePhase) { _, phase in
-            // 復帰時に夜間判定（自動モード）を再評価する。
+            // 復帰時に夜間判定（自動モード）と配信設定を再評価する。
             if phase == .active {
-                session?.refreshNight()
+                session?.refreshDeliveredSettings()
             }
         }
     }
