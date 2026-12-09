@@ -27,13 +27,15 @@ Sources/FishingCore/
 │   ├── Milestone.swift    … 魚種ごと10匹の節目判定
 │   └── SpeciesOrdering.swift … 頻度順（既定）／50音順／手動順
 ├── Repositories/
-│   └── TripRepository.swift … SwiftData の読み書き。即時 save、進行中 Trip の復元、
-│                              魚種マスタ CRUD、プリセット投入、場所の後付け
+│   ├── TripRepository.swift … SwiftData の読み書き。即時 save、進行中 Trip の復元、
+│   │                          魚種マスタ CRUD、プリセット投入、場所の後付け、事後修正 API
+│   └── RepositoryError.swift … リポジトリの状態検証エラー（Trip 不在・削除済み・終了済み）
 ├── Sync/                  … WatchConnectivity 同期（§3）
 │   ├── RecordDTOs.swift   … レコード単位スナップショット（Codable）とモデル⇄DTO 変換
 │   ├── SyncEvent.swift    … SyncEvent / SyncPayload / SyncAck（累積 ack）
 │   ├── RecordMerger.swift … 最終更新優先マージ（§3.5 のケース別ルール）
-│   ├── SyncOutbox.swift   … 未 ack イベントの保持（レコード単位で合体）
+│   ├── SyncOutbox.swift   … 未 ack イベントの保持（レコード単位で合体、永続化つき）
+│   ├── SyncStateStore.swift … 未 ack イベントと適用済みの印の永続化（台帳モデル2種）
 │   ├── SyncTransport.swift … 伝送抽象 + WCSession 最小実装
 │   └── SyncCoordinator.swift … リポジトリ⇄伝送⇄マージ⇄ack の配線
 └── Presets/
@@ -48,7 +50,8 @@ Tests/FishingCoreTests/    … ドメインロジック／リポジトリ／同�
 - **参照は ID で持つ**: Hit → Trip / Species、Trip → Place はリレーションではなく UUID 参照（WatchConnectivity のレコード単位 upsert と同期の最終更新優先に合わせた形）
 - **時刻**: すべて絶対時刻（Date）で保存し、Trip / Hit に `timeZoneID` を保持。日付・時間帯集計は釣行の TZ 基準で解釈する
 - **Undo**: 「最後の有効 Hit への論理削除」として表現する。対象選定は `Undo.target(in:)`、実際の削除（isDeleted 更新・save・同期イベント発行）はリポジトリ層（`TripRepository.undoLastHit(tripID:)`）の責務
-- **即時永続化と復元**: リポジトリの変更操作はすべて操作のたびに `save()` する。起動時は `TripRepository.activeTrip()` で進行中 Trip を取得し、カウンター画面へ直接戻る（§1.4）。現在魚種は §2.2 に専用フィールドを持たないため、最後の有効 Hit の魚種から導出する（`currentSpeciesID(forTrip:)`）。初ヒット前の魚種選択はアプリ実行中の UI 状態として保持する
+- **即時永続化と復元**: リポジトリの変更操作はすべて操作のたびに `save()` する。起動時は `TripRepository.activeTrip()` で進行中 Trip を取得し、カウンター画面へ直接戻る（§1.4）。現在魚種は Trip の `currentSpeciesID` に永続化され、魚種切替（`setCurrentSpecies`）・+1 のたびに更新されるため、切替直後の再起動でも選択が復元される（レビュー 1-1 対応。§2.2 変更履歴参照）。フィールド未設定の場合のみ最後の有効 Hit から導出する
+- **削除済み Trip の Hit の扱い**: `deleteTrip` は配下 Hit を一括削除しない（同期の収束を単純に保つため）。全釣行横断の集計・分析・書き出しは `allValidHits()` を経由し、削除済み Trip の Hit を除外する（レビュー 1-3 で責務を明記）
 - **魚種マスタの削除**: 論理削除で候補から外れるが、レコードが残るため過去 Hit の表示名は常に解決できる（`speciesName(id:)`）。改名は ID 参照により全履歴へ自動反映される。プリセット再投入では、論理削除済みを含めて存在判定し、ユーザーが消した魚種を復活させない
 - **分析原則**: 予測・断定・おすすめのための派生値（スコア等）はデータ構造に保存しない。保存するのは事実（時刻・魚種・条件）のみ
 
@@ -58,6 +61,9 @@ Tests/FishingCoreTests/    … ドメインロジック／リポジトリ／同�
 - **イベント**: レコード全体のスナップショット（DTO）を `transferUserInfo` で送る upsert 方式。差分イベントにしないことで到着順序への依存をなくす。リポジトリの変更は `onRecordChange` で `SyncCoordinator` に渡り、イベント化・送信・ack 管理は Coordinator が担う
 - **マージ**: `RecordMerger` が `updatedAt` の最終更新優先で適用する。論理削除も通常のスナップショットとして扱うため、「削除 vs 編集」は特別扱いなしに newer-wins で収束する（§3.5）。終了済み Trip への Hit 追加（事後修正）も独立レコードとしてそのまま適用され、Trip が active に戻ることはない
 - **ack**: 受信側は適用済みレコードの印（recordID → updatedAt）を累積 ack として `updateApplicationContext` で返す。送信側は `SyncOutbox` で未 ack を保持し、未同期の可視化と再送に使う。イベントはレコード単位で合体（最新スナップショットのみ保持）される
+- **再起動耐性（レビュー 2-1）**: 未 ack イベントと適用済みの印は `SyncStateStore` に永続化し、起動時に復元する。「ack を受け取るまで送信側に残る」不変条件は再起動を跨いで保たれる
+- **ack の剪定（レビュー 2-2）**: 送信側は各イベントに保留中レコード集合を載せ、受信側は ack の印をその集合との積集合に絞る。申告がない場合は上限（新しい順に1000件）付き。公開に失敗した場合は握りつぶさず、縮小 ack（100件）で再送を試みる
+- **回復時の自動再送（レビュー 2-3）**: セッションのアクティベーション完了・到達可能性の回復を transport の `onActivated` で通知し、Coordinator が未 ack を自動再送する。未アクティブの間に捨てられた送信はこの経路で回復する
 - **エコー防止**: 受信マージはリポジトリを経由せずコンテキストへ直接適用するため、受信が新たな送信イベントを生むことはない
 
 ## 次に作るもの（後続フェーズ）
