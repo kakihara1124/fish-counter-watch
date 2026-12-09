@@ -15,16 +15,6 @@ import FishingCore
 /// 本クラスの状態はメインからのみ触る（ViewModel と同じ実行コンテキスト）。
 final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
 
-    /// 本クラスへの弱参照だけを持つ受け渡し用の箱（Swift 6 並行性対応）。
-    ///
-    /// タイムアウト用の Task から本クラスを直接捕捉すると「sending」な
-    /// 受け渡しとして弾かれるため、`MainQueueSyncTransport` と同じ
-    /// 弱参照ボックス経由にする。ボックスが受け渡すのは参照のみで、
-    /// 状態へのアクセスは全てメイン側に寄せる前提で `@unchecked Sendable`。
-    private final class WeakBox: @unchecked Sendable {
-        weak var target: WatchLocationProvider?
-    }
-
     enum Authorization {
         case notDetermined
         case authorized
@@ -32,16 +22,14 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     private let manager = CLLocationManager()
-    private let timeoutBox = WeakBox()
     private var pendingCompletion: ((GeoCoordinate?) -> Void)?
-    private var timeoutTask: Task<Void, Never>?
+    private var timeoutWorkItem: DispatchWorkItem?
 
-    /// fix の応答を待つ上限。これを超えたら座標なしとして釣行を続ける。
-    private static let timeoutSeconds: UInt64 = 20
+    /// fix の応答を待つ上限（秒）。これを超えたら座標なしとして釣行を続ける。
+    private static let timeoutSeconds = 20
 
     override init() {
         super.init()
-        timeoutBox.target = self
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
@@ -130,19 +118,20 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     // MARK: - 内部
 
     private func startTimeout() {
-        timeoutTask?.cancel()
-        let box = timeoutBox
-        timeoutTask = Task {
-            try? await Task.sleep(nanoseconds: Self.timeoutSeconds * 1_000_000_000)
-            guard !Task.isCancelled else { return }
-            // 状態はメイン側でのみ触る前提のため、メインへ寄せてから完了させる。
-            await MainActor.run { box.target?.finishPending(with: nil) }
+        timeoutWorkItem?.cancel()
+        let workItem = DispatchWorkItem { [weak self] in
+            self?.finishPending(with: nil)
         }
+        timeoutWorkItem = workItem
+        DispatchQueue.main.asyncAfter(
+            deadline: .now() + .seconds(Self.timeoutSeconds),
+            execute: workItem
+        )
     }
 
     private func finishPending(with coordinate: GeoCoordinate?) {
-        timeoutTask?.cancel()
-        timeoutTask = nil
+        timeoutWorkItem?.cancel()
+        timeoutWorkItem = nil
         let completion = pendingCompletion
         pendingCompletion = nil
         completion?(coordinate)
