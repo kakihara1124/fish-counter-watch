@@ -16,7 +16,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public var id: UUID
     public var createdAt: Date
     public var updatedAt: Date
-    public var isDeleted: Bool
+    public var isLogicallyDeleted: Bool
     public var schemaVersion: Int
     public var startedAt: Date
     public var endedAt: Date?
@@ -53,7 +53,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         self.id = id
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.isDeleted = isDeleted
+        self.isLogicallyDeleted = isDeleted
         self.schemaVersion = schemaVersion
         self.startedAt = startedAt
         self.endedAt = endedAt
@@ -74,7 +74,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
             id: trip.id,
             createdAt: trip.createdAt,
             updatedAt: trip.updatedAt,
-            isDeleted: trip.isDeleted,
+            isDeleted: trip.isLogicallyDeleted,
             schemaVersion: trip.schemaVersion,
             startedAt: trip.startedAt,
             endedAt: trip.endedAt,
@@ -111,7 +111,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public func apply(to trip: Trip) {
         trip.createdAt = createdAt
         trip.updatedAt = updatedAt
-        trip.isDeleted = isDeleted
+        trip.isLogicallyDeleted = isDeleted
         trip.schemaVersion = schemaVersion
         trip.startedAt = startedAt
         trip.endedAt = endedAt
@@ -134,7 +134,7 @@ public struct HitDTO: Codable, Sendable, Equatable {
     public var id: UUID
     public var createdAt: Date
     public var updatedAt: Date
-    public var isDeleted: Bool
+    public var isLogicallyDeleted: Bool
     public var schemaVersion: Int
     public var tripID: UUID
     public var speciesID: UUID
@@ -161,7 +161,7 @@ public struct HitDTO: Codable, Sendable, Equatable {
         self.id = id
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.isDeleted = isDeleted
+        self.isLogicallyDeleted = isDeleted
         self.schemaVersion = schemaVersion
         self.tripID = tripID
         self.speciesID = speciesID
@@ -177,7 +177,7 @@ public struct HitDTO: Codable, Sendable, Equatable {
             id: hit.id,
             createdAt: hit.createdAt,
             updatedAt: hit.updatedAt,
-            isDeleted: hit.isDeleted,
+            isDeleted: hit.isLogicallyDeleted,
             schemaVersion: hit.schemaVersion,
             tripID: hit.tripID,
             speciesID: hit.speciesID,
@@ -207,7 +207,7 @@ public struct HitDTO: Codable, Sendable, Equatable {
     public func apply(to hit: Hit) {
         hit.createdAt = createdAt
         hit.updatedAt = updatedAt
-        hit.isDeleted = isDeleted
+        hit.isLogicallyDeleted = isDeleted
         hit.schemaVersion = schemaVersion
         hit.tripID = tripID
         hit.speciesID = speciesID
@@ -225,7 +225,7 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
     public var id: UUID
     public var createdAt: Date
     public var updatedAt: Date
-    public var isDeleted: Bool
+    public var isLogicallyDeleted: Bool
     public var schemaVersion: Int
     public var name: String
     public var sortOrder: Int
@@ -244,7 +244,7 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
         self.id = id
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.isDeleted = isDeleted
+        self.isLogicallyDeleted = isDeleted
         self.schemaVersion = schemaVersion
         self.name = name
         self.sortOrder = sortOrder
@@ -256,7 +256,7 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
             id: species.id,
             createdAt: species.createdAt,
             updatedAt: species.updatedAt,
-            isDeleted: species.isDeleted,
+            isDeleted: species.isLogicallyDeleted,
             schemaVersion: species.schemaVersion,
             name: species.name,
             sortOrder: species.sortOrder,
@@ -273,7 +273,7 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
     public func apply(to species: Species) {
         species.createdAt = createdAt
         species.updatedAt = updatedAt
-        species.isDeleted = isDeleted
+        species.isLogicallyDeleted = isDeleted
         species.schemaVersion = schemaVersion
         species.name = name
         species.sortOrder = sortOrder
@@ -287,7 +287,7 @@ public struct PlaceDTO: Codable, Sendable, Equatable {
     public var id: UUID
     public var createdAt: Date
     public var updatedAt: Date
-    public var isDeleted: Bool
+    public var isLogicallyDeleted: Bool
     public var schemaVersion: Int
     public var name: String
     public var latitude: Double?
@@ -306,7 +306,7 @@ public struct PlaceDTO: Codable, Sendable, Equatable {
         self.id = id
         self.createdAt = createdAt
         self.updatedAt = updatedAt
-        self.isDeleted = isDeleted
+        self.isLogicallyDeleted = isDeleted
         self.schemaVersion = schemaVersion
         self.name = name
         self.latitude = latitude
@@ -318,7 +318,7 @@ public struct PlaceDTO: Codable, Sendable, Equatable {
             id: place.id,
             createdAt: place.createdAt,
             updatedAt: place.updatedAt,
-            isDeleted: place.isDeleted,
+            isDeleted: place.isLogicallyDeleted,
             schemaVersion: place.schemaVersion,
             name: place.name,
             latitude: place.latitude,
@@ -335,7 +335,7 @@ public struct PlaceDTO: Codable, Sendable, Equatable {
     public func apply(to place: Place) {
         place.createdAt = createdAt
         place.updatedAt = updatedAt
-        place.isDeleted = isDeleted
+        place.isLogicallyDeleted = isDeleted
         place.schemaVersion = schemaVersion
         place.name = name
         place.latitude = latitude

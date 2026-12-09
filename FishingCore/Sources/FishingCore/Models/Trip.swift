@@ -13,7 +13,9 @@ public final class Trip {
     public var createdAt: Date = Date()
     public var updatedAt: Date = Date()
     /// 論理削除フラグ。物理削除は v1 では行わない（§2.1）。
-    public var isDeleted: Bool = false
+    /// 命名注意: `isDeleted` は NSManagedObject の同名プロパティと衝突し、
+    /// SwiftData 経由の読み書きが実削除状態に化けるため、この名前を避けること。
+    public var isLogicallyDeleted: Bool = false
     /// レコードが書かれたスキーマ版の記録用（移行判定自体は SwiftData の仕組みに任せる。§2.7）。
     public var schemaVersion: Int = 1
 

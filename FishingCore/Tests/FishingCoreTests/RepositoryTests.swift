@@ -42,7 +42,7 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(try repository.allTrips().count, 0)
         let includingDeleted = try repository.allTrips(includeDeleted: true)
         XCTAssertEqual(includingDeleted.count, 1)
-        XCTAssertTrue(includingDeleted[0].isDeleted)
+        XCTAssertTrue(includingDeleted[0].isLogicallyDeleted)
     }
 
     // MARK: - +1 / Undo / リリース
@@ -72,7 +72,7 @@ final class TripRepositoryTests: XCTestCase {
 
         let undone = try repository.undoLastHit(tripID: trip.id)
         XCTAssertEqual(undone?.id, second.id)
-        XCTAssertEqual(undone?.isDeleted, true)
+        XCTAssertEqual(undone?.isLogicallyDeleted, true)
 
         let hits = try repository.hits(tripID: trip.id)
         XCTAssertEqual(hits.count, 2, "物理削除はされずレコードは残る")
@@ -181,7 +181,7 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(payloads[3].recordID, trip.id, "+1 で現在魚種が変わると Trip も流れる")
         XCTAssertEqual(payloads[4].recordID, hit.id)
         XCTAssertEqual(payloads[5].recordID, hit.id)
-        XCTAssertTrue(payloads[5].isDeleted, "Undo は論理削除済みスナップショットとして流れる")
+        XCTAssertTrue(payloads[5].isLogicallyDeleted, "Undo は論理削除済みスナップショットとして流れる")
         XCTAssertEqual(payloads[6].recordID, trip.id)
     }
 
@@ -282,7 +282,7 @@ final class TripRepositoryTests: XCTestCase {
 
         // 最後ではない任意の1件を消せる
         let deleted = try repository.deleteHit(hitID: first.id)
-        XCTAssertEqual(deleted?.isDeleted, true)
+        XCTAssertEqual(deleted?.isLogicallyDeleted, true)
         XCTAssertEqual(CatchStats.totalCount(try repository.hits(tripID: trip.id)), 1)
 
         // 削除済みへの再削除は no-op

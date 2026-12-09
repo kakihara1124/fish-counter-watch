@@ -16,7 +16,7 @@ final class SpeciesPresetsTests: XCTestCase {
         let species = SpeciesPresets.makeJapanSpecies()
         XCTAssertEqual(species.count, 18)
         XCTAssertTrue(species.allSatisfy { $0.regionPresetID == SpeciesPresets.japanRegionID })
-        XCTAssertTrue(species.allSatisfy { !$0.isDeleted })
+        XCTAssertTrue(species.allSatisfy { !$0.isLogicallyDeleted })
     }
 }
 
@@ -32,7 +32,7 @@ final class SpeciesOrderingTests: XCTestCase {
 
     func testDeletedSpeciesAreExcluded() {
         let aji = Species(name: "アジ", sortOrder: 1)
-        aji.isDeleted = true
+        aji.isLogicallyDeleted = true
         let sawara = Species(name: "サワラ", sortOrder: 0)
         let sorted = SpeciesOrdering.sorted([sawara, aji], counts: [:], mode: .manual)
         XCTAssertEqual(sorted.map(\.name), ["サワラ"])

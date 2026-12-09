@@ -32,12 +32,12 @@ public enum SyncPayload: Codable, Sendable, Equatable {
     }
 
     /// 対象レコードが論理削除状態かどうか。
-    public var isDeleted: Bool {
+    public var isLogicallyDeleted: Bool {
         switch self {
-        case .trip(let dto): return dto.isDeleted
-        case .hit(let dto): return dto.isDeleted
-        case .species(let dto): return dto.isDeleted
-        case .place(let dto): return dto.isDeleted
+        case .trip(let dto): return dto.isLogicallyDeleted
+        case .hit(let dto): return dto.isLogicallyDeleted
+        case .species(let dto): return dto.isLogicallyDeleted
+        case .place(let dto): return dto.isLogicallyDeleted
         }
     }
 }

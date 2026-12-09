@@ -31,6 +31,6 @@ func makeHit(
         isKept: kept,
         sizeCm: sizeCm
     )
-    hit.isDeleted = deleted
+    hit.isLogicallyDeleted = deleted
     return hit
 }

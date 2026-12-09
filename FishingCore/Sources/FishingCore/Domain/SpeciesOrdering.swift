@@ -24,7 +24,7 @@ public enum SpeciesOrdering {
         counts: [UUID: Int],
         mode: SpeciesSortMode
     ) -> [Species] {
-        let valid = species.filter { !$0.isDeleted }
+        let valid = species.filter { !$0.isLogicallyDeleted }
         switch mode {
         case .frequency:
             return valid.sorted { lhs, rhs in

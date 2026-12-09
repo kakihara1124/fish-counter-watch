@@ -7,7 +7,7 @@ import Foundation
 /// 直前に数えた魚種（＝最後のヒット）が減るのが正しい意味論（要件定義の決定）。
 ///
 /// 注意: このモジュールは「どの Hit が対象か」を返すだけであり、
-/// 実際の論理削除（対象の `isDeleted = true`、`updatedAt` の更新、SwiftData の save、
+/// 実際の論理削除（対象の `isLogicallyDeleted = true`、`updatedAt` の更新、SwiftData の save、
 /// 同期イベントの発行）は **リポジトリ層の責務** とする。
 /// 論理削除で実装する理由:
 /// 1. 同期先で「追加」と「取消」が順序不同で届いても結果が一致する

@@ -10,7 +10,7 @@ public final class Species {
     public var id: UUID = UUID()
     public var createdAt: Date = Date()
     public var updatedAt: Date = Date()
-    public var isDeleted: Bool = false
+    public var isLogicallyDeleted: Bool = false
     public var schemaVersion: Int = 1
 
     /// 表示名。

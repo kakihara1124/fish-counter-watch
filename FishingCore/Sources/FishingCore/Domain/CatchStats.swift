@@ -11,7 +11,7 @@ public enum CatchStats {
 
     /// 有効な（論理削除されていない）Hit だけを返す。
     public static func validHits(_ hits: [Hit]) -> [Hit] {
-        hits.filter { !$0.isDeleted }
+        hits.filter { !$0.isLogicallyDeleted }
     }
 
     /// 総数（上がった数）。リリース分も含む。

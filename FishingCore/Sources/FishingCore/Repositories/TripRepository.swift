@@ -71,14 +71,15 @@ public final class TripRepository {
     /// 正常系では最大1件。万一複数あれば開始が最も新しいものを返す
     /// （残りは不整合データとして呼び出し側で終了扱いにする等の判断を委ねる）。
     public func activeTrip() throws -> Trip? {
-        // #Predicate 内で enum ケースを直接参照するとマクロ展開で
-        // 「key path cannot refer to enum case」になるため、値を定数に捕捉して比較する。
-        let activeState = TripState.active
+        // #Predicate 内の enum 比較は不可（マクロ展開でコンパイルエラー、
+        // 定数に捕捉しても実行時に unsupportedPredicate になる）ため、
+        // Predicate は Bool 条件だけにし、state はメモリ上で絞り込む。
+        // 対象は未削除の Trip のみで件数も少ないため実用上の問題はない。
         let descriptor = FetchDescriptor<Trip>(
-            predicate: #Predicate { $0.state == activeState && !$0.isDeleted },
+            predicate: #Predicate { !$0.isLogicallyDeleted },
             sortBy: [SortDescriptor(\.startedAt, order: .reverse)]
         )
-        return try context.fetch(descriptor).first
+        return try context.fetch(descriptor).first { $0.state == .active }
     }
 
     /// 全 Trip（履歴表示用）。論理削除済みは既定で除く。
@@ -87,7 +88,7 @@ public final class TripRepository {
             sortBy: [SortDescriptor(\.startedAt, order: .reverse)]
         )
         let trips = try context.fetch(descriptor)
-        return includeDeleted ? trips : trips.filter { !$0.isDeleted }
+        return includeDeleted ? trips : trips.filter { !$0.isLogicallyDeleted }
     }
 
     public func trip(id: UUID) throws -> Trip? {
@@ -102,7 +103,7 @@ public final class TripRepository {
     /// そのまま返し、同期ペイロードも発火しない。
     @discardableResult
     public func finishTrip(tripID: UUID, endedAt: Date = Date()) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         if trip.state == .finished {
             return trip
         }
@@ -125,8 +126,8 @@ public final class TripRepository {
     /// 釣行単位の取得であり、削除済み Trip に対して使うのは呼び出し側の判断）。
     @discardableResult
     public func deleteTrip(tripID: UUID) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
-        trip.isDeleted = true
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
+        trip.isLogicallyDeleted = true
         trip.updatedAt = Date()
         try context.save()
         emit(.trip(TripDTO(trip)))
@@ -144,7 +145,7 @@ public final class TripRepository {
             sortBy: [SortDescriptor(\.caughtAt, order: .forward)]
         )
         return try context.fetch(descriptor).filter {
-            !$0.isDeleted && validTripIDs.contains($0.tripID)
+            !$0.isLogicallyDeleted && validTripIDs.contains($0.tripID)
         }
     }
 
@@ -173,7 +174,7 @@ public final class TripRepository {
         guard let trip = try fetchTrip(id: tripID) else {
             throw RepositoryError.tripNotFound(tripID)
         }
-        if trip.isDeleted {
+        if trip.isLogicallyDeleted {
             throw RepositoryError.tripDeleted(tripID)
         }
         if origin != .manual, trip.state != .active {
@@ -223,7 +224,7 @@ public final class TripRepository {
     /// `updatedAt` を更新し、同期では最終更新優先で伝播する（§3.5）。
     @discardableResult
     public func setHitKept(hitID: UUID, isKept: Bool) throws -> Hit? {
-        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        guard let hit = try fetchHit(id: hitID), !hit.isLogicallyDeleted else { return nil }
         hit.isKept = isKept
         hit.updatedAt = Date()
         try context.save()
@@ -240,7 +241,7 @@ public final class TripRepository {
     public func undoLastHit(tripID: UUID) throws -> Hit? {
         let all = try hits(tripID: tripID)
         guard let target = Undo.target(in: all) else { return nil }
-        target.isDeleted = true
+        target.isLogicallyDeleted = true
         target.updatedAt = Date()
         try context.save()
         emit(.hit(HitDTO(target)))
@@ -269,7 +270,7 @@ public final class TripRepository {
     /// 導出するものではなく、独立した状態として保持するため）。
     @discardableResult
     public func setCurrentSpecies(tripID: UUID, speciesID: UUID) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         trip.currentSpeciesID = speciesID
         trip.updatedAt = Date()
         try context.save()
@@ -285,8 +286,8 @@ public final class TripRepository {
     /// 任意の1件を消すための API。物理削除はしない（同期で削除が伝播する）。
     @discardableResult
     public func deleteHit(hitID: UUID) throws -> Hit? {
-        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
-        hit.isDeleted = true
+        guard let hit = try fetchHit(id: hitID), !hit.isLogicallyDeleted else { return nil }
+        hit.isLogicallyDeleted = true
         hit.updatedAt = Date()
         try context.save()
         emit(.hit(HitDTO(hit)))
@@ -297,7 +298,7 @@ public final class TripRepository {
     /// 魚種別の内訳だけが移る。
     @discardableResult
     public func setHitSpecies(hitID: UUID, speciesID: UUID) throws -> Hit? {
-        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        guard let hit = try fetchHit(id: hitID), !hit.isLogicallyDeleted else { return nil }
         hit.speciesID = speciesID
         hit.updatedAt = Date()
         try context.save()
@@ -309,7 +310,7 @@ public final class TripRepository {
     /// nil を渡すとサイズ未記録に戻す。
     @discardableResult
     public func setHitSize(hitID: UUID, sizeCm: Double?) throws -> Hit? {
-        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        guard let hit = try fetchHit(id: hitID), !hit.isLogicallyDeleted else { return nil }
         hit.sizeCm = sizeCm
         hit.updatedAt = Date()
         try context.save()
@@ -326,7 +327,7 @@ public final class TripRepository {
     @discardableResult
     public func releaseMostRecentKeptHit(tripID: UUID) throws -> Hit? {
         let all = try hits(tripID: tripID)
-        let kept = all.filter { !$0.isDeleted && $0.isKept }
+        let kept = all.filter { !$0.isLogicallyDeleted && $0.isKept }
         guard let target = kept.max(by: { lhs, rhs in
             if lhs.caughtAt != rhs.caughtAt { return lhs.caughtAt < rhs.caughtAt }
             if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
@@ -338,7 +339,7 @@ public final class TripRepository {
     /// 釣行メモを編集する（事後修正）。
     @discardableResult
     public func updateTripMemo(tripID: UUID, memo: String) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         trip.memo = memo
         trip.updatedAt = Date()
         try context.save()
@@ -352,7 +353,7 @@ public final class TripRepository {
     /// 埋めるための書き込み口。nil を渡すと未取得の状態に戻す。
     @discardableResult
     public func updateTripTideSnapshot(tripID: UUID, snapshot: TideSnapshot?) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         trip.tideSnapshot = snapshot
         trip.updatedAt = Date()
         try context.save()
@@ -368,7 +369,7 @@ public final class TripRepository {
         let descriptor = FetchDescriptor<Species>(
             sortBy: [SortDescriptor(\.sortOrder, order: .forward)]
         )
-        return try context.fetch(descriptor).filter { !$0.isDeleted }
+        return try context.fetch(descriptor).filter { !$0.isLogicallyDeleted }
     }
 
     /// ID で魚種を引く。**論理削除済みも対象に含める**。
@@ -411,7 +412,7 @@ public final class TripRepository {
     /// 全経路で `speciesWithName` の一意性チェックを共有する。
     @discardableResult
     public func renameSpecies(id: UUID, to newName: String) throws -> Species? {
-        guard let species = try fetchSpecies(id: id), !species.isDeleted else { return nil }
+        guard let species = try fetchSpecies(id: id), !species.isLogicallyDeleted else { return nil }
         if try speciesWithName(newName, excludingID: id) != nil {
             return nil
         }
@@ -430,8 +431,8 @@ public final class TripRepository {
     /// - 過去 Hit の履歴表示は壊れない（レコードが残り、名前が引ける）
     @discardableResult
     public func deleteSpecies(id: UUID) throws -> Species? {
-        guard let species = try fetchSpecies(id: id), !species.isDeleted else { return nil }
-        species.isDeleted = true
+        guard let species = try fetchSpecies(id: id), !species.isLogicallyDeleted else { return nil }
+        species.isLogicallyDeleted = true
         species.updatedAt = Date()
         try context.save()
         emit(.species(SpeciesDTO(species)))
@@ -474,7 +475,7 @@ public final class TripRepository {
         let descriptor = FetchDescriptor<Place>(
             sortBy: [SortDescriptor(\.createdAt, order: .forward)]
         )
-        return try context.fetch(descriptor).filter { !$0.isDeleted }
+        return try context.fetch(descriptor).filter { !$0.isLogicallyDeleted }
     }
 
     public func place(id: UUID) throws -> Place? {
@@ -499,7 +500,7 @@ public final class TripRepository {
     /// 釣行へ場所を割り当てる（後付け）。`placeID` に nil を渡すと未設定に戻す。
     @discardableResult
     public func assignPlace(placeID: UUID?, toTrip tripID: UUID) throws -> Trip? {
-        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         trip.placeID = placeID
         trip.updatedAt = Date()
         try context.save()
@@ -532,7 +533,7 @@ public final class TripRepository {
     /// 追加・改名・プリセット投入の全経路でこの判定を共有する。
     private func speciesWithName(_ name: String, excludingID: UUID? = nil) throws -> Species? {
         try context.fetch(FetchDescriptor<Species>()).first {
-            !$0.isDeleted && $0.id != excludingID && $0.name == name
+            !$0.isLogicallyDeleted && $0.id != excludingID && $0.name == name
         }
     }
 

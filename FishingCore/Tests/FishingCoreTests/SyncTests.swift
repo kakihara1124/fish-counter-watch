@@ -180,11 +180,11 @@ final class RecordMergerTests: XCTestCase {
         // 削除（t=300）が編集（t=200）より新しい → 削除が勝つ
         let delete = makeHitDTO(id: hitID, tripID: tripID, speciesID: speciesID, updatedAt: 300, isDeleted: true)
         XCTAssertEqual(try RecordMerger.apply(.hit(delete), in: context), .updated)
-        XCTAssertEqual(try fetchHitDTO(id: hitID, in: context)?.isDeleted, true)
+        XCTAssertEqual(try fetchHitDTO(id: hitID, in: context)?.isLogicallyDeleted, true)
 
         let olderEdit = makeHitDTO(id: hitID, tripID: tripID, speciesID: speciesID, updatedAt: 200, sizeCm: 50)
         XCTAssertEqual(try RecordMerger.apply(.hit(olderEdit), in: context), .ignoredStale)
-        XCTAssertEqual(try fetchHitDTO(id: hitID, in: context)?.isDeleted, true, "古い編集で復活しない")
+        XCTAssertEqual(try fetchHitDTO(id: hitID, in: context)?.isLogicallyDeleted, true, "古い編集で復活しない")
     }
 
     func testNewerEditRevivesDeletedRecord() throws {
@@ -198,7 +198,7 @@ final class RecordMergerTests: XCTestCase {
         let newerEdit = makeHitDTO(id: hitID, tripID: tripID, speciesID: speciesID, updatedAt: 400, sizeCm: 55)
         XCTAssertEqual(try RecordMerger.apply(.hit(newerEdit), in: context), .updated)
         let stored = try fetchHitDTO(id: hitID, in: context)
-        XCTAssertEqual(stored?.isDeleted, false)
+        XCTAssertEqual(stored?.isLogicallyDeleted, false)
         XCTAssertEqual(stored?.sizeCm, 55)
     }
 
