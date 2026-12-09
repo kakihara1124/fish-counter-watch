@@ -9,7 +9,12 @@ import FishingCore
 /// （FishingCore README「次に作るもの」1 の申し送り）。
 /// そこで受信系のコールバックを全てメインキューへディスパッチしてから
 /// Coordinator に渡す。送信系（activate / send / publishAck）はそのまま委譲する。
-final class MainQueueSyncTransport: SyncTransport {
+///
+/// 並行性について: コールバック用プロパティは `SyncCoordinator.start()` の
+/// 配線時（＝ `activate()` が呼ばれる前）にメインキューで設定され、以降は
+/// 読み取りのみになる。そのため WCSession のキューからの読み取りと競合しない
+/// という前提で `@unchecked Sendable` とする。
+final class MainQueueSyncTransport: SyncTransport, @unchecked Sendable {
     private let inner: WatchConnectivityTransport
 
     var onReceiveEvent: ((SyncEvent) -> Void)?
