@@ -15,6 +15,16 @@ import FishingCore
 /// 本クラスの状態はメインからのみ触る（ViewModel と同じ実行コンテキスト）。
 final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
 
+    /// 本クラスへの弱参照だけを持つ受け渡し用の箱（Swift 6 並行性対応）。
+    ///
+    /// タイムアウト用の Task から本クラスを直接捕捉すると「sending」な
+    /// 受け渡しとして弾かれるため、`MainQueueSyncTransport` と同じ
+    /// 弱参照ボックス経由にする。ボックスが受け渡すのは参照のみで、
+    /// 状態へのアクセスは全てメイン側に寄せる前提で `@unchecked Sendable`。
+    private final class WeakBox: @unchecked Sendable {
+        weak var target: WatchLocationProvider?
+    }
+
     enum Authorization {
         case notDetermined
         case authorized
@@ -22,6 +32,7 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     }
 
     private let manager = CLLocationManager()
+    private let timeoutBox = WeakBox()
     private var pendingCompletion: ((GeoCoordinate?) -> Void)?
     private var timeoutTask: Task<Void, Never>?
 
@@ -30,6 +41,7 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
 
     override init() {
         super.init()
+        timeoutBox.target = self
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
     }
@@ -119,11 +131,12 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
 
     private func startTimeout() {
         timeoutTask?.cancel()
-        timeoutTask = Task { [weak self] in
+        let box = timeoutBox
+        timeoutTask = Task {
             try? await Task.sleep(nanoseconds: Self.timeoutSeconds * 1_000_000_000)
             guard !Task.isCancelled else { return }
             // 状態はメイン側でのみ触る前提のため、メインへ寄せてから完了させる。
-            await MainActor.run { self?.finishPending(with: nil) }
+            await MainActor.run { box.target?.finishPending(with: nil) }
         }
     }
 
