@@ -172,14 +172,241 @@ final class TripRepositoryTests: XCTestCase {
         try repository.undoLastHit(tripID: trip.id)
         try repository.finishTrip(tripID: trip.id)
 
-        // startTrip(trip) / addSpecies(species) / addHit(hit) / setKept(hit) / undo(hit) / finish(trip)
-        XCTAssertEqual(payloads.count, 6)
+        // startTrip(trip) / addSpecies(species) / addHit(hit) /
+        // addHit に伴う現在魚種の更新(trip) / setKept(hit) / undo(hit) / finish(trip)
+        XCTAssertEqual(payloads.count, 7)
         XCTAssertEqual(payloads[0].recordID, trip.id)
         XCTAssertEqual(payloads[1].recordID, species.id)
         XCTAssertEqual(payloads[2].recordID, hit.id)
-        XCTAssertEqual(payloads[3].recordID, hit.id)
+        XCTAssertEqual(payloads[3].recordID, trip.id, "+1 で現在魚種が変わると Trip も流れる")
         XCTAssertEqual(payloads[4].recordID, hit.id)
-        XCTAssertTrue(payloads[4].isDeleted, "Undo は論理削除済みスナップショットとして流れる")
-        XCTAssertEqual(payloads[5].recordID, trip.id)
+        XCTAssertEqual(payloads[5].recordID, hit.id)
+        XCTAssertTrue(payloads[5].isDeleted, "Undo は論理削除済みスナップショットとして流れる")
+        XCTAssertEqual(payloads[6].recordID, trip.id)
+    }
+
+    // MARK: - 状態ガード（レビュー 1-4 / 1-5）
+
+    func testFinishTripIsIdempotent() throws {
+        let trip = try repository.startTrip()
+        let first = try repository.finishTrip(tripID: trip.id, endedAt: Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(first?.endedAt, Date(timeIntervalSince1970: 1_000))
+
+        // 二重終了しても endedAt は上書きされず、釣行時間は延びない
+        let second = try repository.finishTrip(tripID: trip.id, endedAt: Date(timeIntervalSince1970: 2_000))
+        XCTAssertEqual(second?.state, .finished)
+        XCTAssertEqual(second?.endedAt, Date(timeIntervalSince1970: 1_000))
+        XCTAssertEqual(try repository.trip(id: trip.id)?.endedAt, Date(timeIntervalSince1970: 1_000))
+    }
+
+    func testAddHitRejectsMissingAndDeletedTrip() throws {
+        let species = try repository.addSpecies(name: "サワラ")
+
+        // 存在しない Trip には孤児 Hit を作らない
+        XCTAssertThrowsError(try repository.addHit(tripID: UUID(), speciesID: species.id)) { error in
+            guard case .tripNotFound = error as? RepositoryError else {
+                return XCTFail("tripNotFound を期待した: \(error)")
+            }
+        }
+
+        // 論理削除済み Trip への追加は拒否する
+        let trip = try repository.startTrip()
+        try repository.deleteTrip(tripID: trip.id)
+        XCTAssertThrowsError(try repository.addHit(tripID: trip.id, speciesID: species.id)) { error in
+            guard case .tripDeleted = error as? RepositoryError else {
+                return XCTFail("tripDeleted を期待した: \(error)")
+            }
+        }
+        XCTAssertEqual(try repository.hits(tripID: trip.id).count, 0)
+    }
+
+    func testAddHitRejectsFinishedTripExceptManual() throws {
+        let species = try repository.addSpecies(name: "サワラ")
+        let trip = try repository.startTrip()
+        try repository.finishTrip(tripID: trip.id)
+
+        // 終了済み Trip への通常の +1 は拒否する
+        XCTAssertThrowsError(try repository.addHit(tripID: trip.id, speciesID: species.id, origin: .watch)) { error in
+            guard case .tripNotActive = error as? RepositoryError else {
+                return XCTFail("tripNotActive を期待した: \(error)")
+            }
+        }
+        XCTAssertThrowsError(try repository.addHit(tripID: trip.id, speciesID: species.id, origin: .phone)) { error in
+            guard case .tripNotActive = error as? RepositoryError else {
+                return XCTFail("tripNotActive を期待した: \(error)")
+            }
+        }
+
+        // 事後修正（manual）は終了済み Trip でも許可する（§3.5 の前提）
+        let manual = try repository.addHit(tripID: trip.id, speciesID: species.id, origin: .manual)
+        XCTAssertEqual(manual.origin, .manual)
+        XCTAssertEqual(CatchStats.totalCount(try repository.hits(tripID: trip.id)), 1)
+    }
+
+    // MARK: - 現在魚種の永続化（レビュー 1-1）
+
+    func testSetCurrentSpeciesBeforeFirstHit() throws {
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let aji = try repository.addSpecies(name: "アジ")
+        let trip = try repository.startTrip(currentSpeciesID: sawara.id)
+
+        // 切替（まだ1匹も釣っていない状態）
+        try repository.setCurrentSpecies(tripID: trip.id, speciesID: aji.id)
+        // ヒットが無くても選択が復元される（従来の導出方式では失われていた）
+        XCTAssertEqual(try repository.currentSpeciesID(forTrip: trip.id), aji.id)
+
+        // +1 した魚種が現在魚種になる
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id)
+        XCTAssertEqual(try repository.currentSpeciesID(forTrip: trip.id), sawara.id)
+    }
+
+    func testCurrentSpeciesIsNotRewoundByUndo() throws {
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let aji = try repository.addSpecies(name: "アジ")
+        let trip = try repository.startTrip()
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 100))
+        try repository.setCurrentSpecies(tripID: trip.id, speciesID: aji.id)
+
+        // Undo で最後の Hit（サワラ）が消えても、選択中の魚種はアジのまま
+        try repository.undoLastHit(tripID: trip.id)
+        XCTAssertEqual(try repository.currentSpeciesID(forTrip: trip.id), aji.id)
+    }
+
+    // MARK: - 事後修正 API（レビュー 1-2）
+
+    func testDeleteHitArbitrary() throws {
+        let trip = try repository.startTrip()
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let first = try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 100))
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 200))
+
+        // 最後ではない任意の1件を消せる
+        let deleted = try repository.deleteHit(hitID: first.id)
+        XCTAssertEqual(deleted?.isDeleted, true)
+        XCTAssertEqual(CatchStats.totalCount(try repository.hits(tripID: trip.id)), 1)
+
+        // 削除済みへの再削除は no-op
+        XCTAssertNil(try repository.deleteHit(hitID: first.id))
+    }
+
+    func testSetHitSpeciesAndSize() throws {
+        let trip = try repository.startTrip()
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let aji = try repository.addSpecies(name: "アジ")
+        let hit = try repository.addHit(tripID: trip.id, speciesID: sawara.id)
+
+        try repository.setHitSpecies(hitID: hit.id, speciesID: aji.id)
+        try repository.setHitSize(hitID: hit.id, sizeCm: 62.5)
+        let updated = try repository.hit(id: hit.id)
+        XCTAssertEqual(updated?.speciesID, aji.id)
+        XCTAssertEqual(updated?.sizeCm, 62.5)
+        // 内訳だけが移り、総数は変わらない
+        let hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(CatchStats.count(hits, forSpecies: aji.id), 1)
+        XCTAssertEqual(CatchStats.count(hits, forSpecies: sawara.id), 0)
+
+        // サイズは nil で未記録に戻せる
+        try repository.setHitSize(hitID: hit.id, sizeCm: nil)
+        XCTAssertNil(try repository.hit(id: hit.id)?.sizeCm)
+    }
+
+    func testReleaseMostRecentKeptHit() throws {
+        let trip = try repository.startTrip(keepLimit: 10)
+        let sawara = try repository.addSpecies(name: "サワラ")
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 100))
+        let second = try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 200))
+        let third = try repository.addHit(tripID: trip.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 300))
+        // 3匹目は最初からリリース済み
+        try repository.setHitKept(hitID: third.id, isKept: false)
+
+        // リリース対象は「直近のキープ中」＝2匹目（3匹目は既にリリース済み）
+        let released = try repository.releaseMostRecentKeptHit(tripID: trip.id)
+        XCTAssertEqual(released?.id, second.id)
+        XCTAssertEqual(released?.isKept, false)
+        let hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(CatchStats.totalCount(hits), 3, "総数は変わらない")
+        XCTAssertEqual(CatchStats.keptCount(hits), 1, "キープ数だけ減る")
+
+        // 残りのキープ中を放すと、次は対象なし
+        try repository.releaseMostRecentKeptHit(tripID: trip.id)
+        XCTAssertNil(try repository.releaseMostRecentKeptHit(tripID: trip.id))
+    }
+
+    func testUpdateTripMemoAndTideSnapshot() throws {
+        let trip = try repository.startTrip()
+        try repository.updateTripMemo(tripID: trip.id, memo: "風が強かった")
+        XCTAssertEqual(try repository.trip(id: trip.id)?.memo, "風が強かった")
+
+        // 潮汐スナップショットの後追い更新（§4.3）
+        XCTAssertNil(try repository.trip(id: trip.id)?.tideSnapshot)
+        let snapshot = TideSnapshot(stationID: "TK", highTide1: Date(timeIntervalSince1970: 3_600), moonAge: 14.0, tideName: "大潮")
+        try repository.updateTripTideSnapshot(tripID: trip.id, snapshot: snapshot)
+        XCTAssertEqual(try repository.trip(id: trip.id)?.tideSnapshot, snapshot)
+    }
+
+    // MARK: - 魚種名の一意性（レビュー 5-3）
+
+    func testRenameSpeciesToDuplicateNameIsRejected() throws {
+        let tai = try repository.addSpecies(name: "タイ")
+        let aji = try repository.addSpecies(name: "アジ")
+
+        // 既存の別魚種と同名への改名は拒否され、名前は変わらない
+        XCTAssertNil(try repository.renameSpecies(id: aji.id, to: "タイ"))
+        XCTAssertEqual(try repository.speciesName(id: aji.id), "アジ")
+
+        // 自分自身の名前への改名（実質 no-op）は通る
+        XCTAssertNotNil(try repository.renameSpecies(id: tai.id, to: "タイ"))
+    }
+
+    func testSeedDoesNotDuplicateManuallyAddedSpecies() throws {
+        // ユーザーが手動で同名魚種を追加済みの状態でプリセットを投入しても二重にならない
+        try repository.addSpecies(name: "タイ")
+        let inserted = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
+        XCTAssertEqual(inserted.count, 17, "タイ以外の17種だけが投入される")
+        let candidates = try repository.speciesCandidates()
+        XCTAssertEqual(candidates.count, 18)
+        XCTAssertEqual(candidates.filter { $0.name == "タイ" }.count, 1)
+    }
+
+    // MARK: - 削除済み Trip の Hit の除外（レビュー 1-3）
+
+    func testAllValidHitsExcludesDeletedTripHits() throws {
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let tripA = try repository.startTrip()
+        try repository.addHit(tripID: tripA.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 100))
+        let tripB = try repository.startTrip()
+        try repository.addHit(tripID: tripB.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 200))
+        let deletedHit = try repository.addHit(tripID: tripB.id, speciesID: sawara.id, caughtAt: Date(timeIntervalSince1970: 300))
+        try repository.deleteHit(hitID: deletedHit.id)
+
+        XCTAssertEqual(try repository.allValidHits().count, 2)
+
+        // Trip を削除しても配下 Hit のレコード自体は残るが、横断集計からは除外される
+        try repository.deleteTrip(tripID: tripA.id)
+        XCTAssertEqual(try repository.hits(tripID: tripA.id).count, 1, "レコードは残る")
+        XCTAssertEqual(try repository.allValidHits().count, 1)
+        XCTAssertEqual(try repository.allValidHits().first?.tripID, tripB.id)
+    }
+}
+
+/// 再起動（新しいコンテキストで同じストアを開き直す）を模擬するテスト。
+final class TripRepositoryRestartTests: XCTestCase {
+
+    func testCurrentSpeciesSurvivesRestart() throws {
+        let container = try makeInMemoryContainer()
+        let context1 = ModelContext(container)
+        let repository1 = TripRepository(context: context1)
+        let sawara = try repository1.addSpecies(name: "サワラ")
+        let aji = try repository1.addSpecies(name: "アジ")
+        let trip = try repository1.startTrip(currentSpeciesID: sawara.id)
+        // 切替だけして、まだ1匹も釣っていない状態で終了（＝再起動相当）
+        try repository1.setCurrentSpecies(tripID: trip.id, speciesID: aji.id)
+
+        // 新しいコンテキスト = 再起動後のリポジトリ
+        let context2 = ModelContext(container)
+        let repository2 = TripRepository(context: context2)
+        XCTAssertEqual(try repository2.currentSpeciesID(forTrip: trip.id), aji.id,
+                       "切替直後の再起動でも選択中の魚種が復元される")
+        XCTAssertEqual(try repository2.activeTrip()?.id, trip.id)
     }
 }

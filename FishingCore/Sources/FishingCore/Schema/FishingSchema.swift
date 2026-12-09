@@ -9,7 +9,9 @@ public enum FishingSchemaV1: VersionedSchema {
     public static var versionIdentifier: Schema.Version { Schema.Version(1, 0, 0) }
 
     public static var models: [any PersistentModel.Type] {
-        [Trip.self, Hit.self, Species.self, Place.self]
+        // SyncPendingEvent / SyncAppliedMark は同期の台帳（端末ローカル専用。
+        // WatchConnectivity の同期対象ではない）。レビュー 2-1 対応で追加。
+        [Trip.self, Hit.self, Species.self, Place.self, SyncPendingEvent.self, SyncAppliedMark.self]
     }
 }
 

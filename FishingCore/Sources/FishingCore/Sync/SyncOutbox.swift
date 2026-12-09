@@ -16,16 +16,41 @@ public final class SyncOutbox {
     /// 未 ack のイベント（レコードID → イベント）。
     private var eventsByRecordID: [UUID: SyncEvent] = [:]
 
-    public init() {}
+    /// 永続化ストア（レビュー 2-1 対応）。nil の場合はインメモリのみで動作する
+    /// （単体テスト等）。通常は `SyncCoordinator` がリポジトリと同じ
+    /// コンテキストのストアを渡す。
+    private let store: SyncStateStore?
+
+    public init(store: SyncStateStore? = nil) {
+        self.store = store
+    }
+
+    /// 起動時にストアから未 ack イベントを再構築する（レビュー 2-1 対応）。
+    ///
+    /// これにより、アプリ再起動後も「ack を受け取るまで送信側に残る」という
+    /// 不変条件（§1.3）が保たれ、未同期の可視化と再送の対象が消えない。
+    /// 既にメモリ上にあるイベントの方が新しい場合はそちらを残す。
+    public func restoreFromStore() {
+        guard let store, let events = try? store.loadPendingEvents() else { return }
+        for event in events {
+            if let existing = eventsByRecordID[event.recordID],
+               existing.recordUpdatedAt >= event.recordUpdatedAt {
+                continue
+            }
+            eventsByRecordID[event.recordID] = event
+        }
+    }
 
     /// イベントを登録する。同レコードの古い未 ack イベントは置き換える
     /// （ただし、既存の方が新しい場合は既存を残す）。
+    /// ストアがある場合は永続化も行う。
     public func enqueue(_ event: SyncEvent) {
         if let existing = eventsByRecordID[event.recordID],
            existing.recordUpdatedAt >= event.recordUpdatedAt {
             return
         }
         eventsByRecordID[event.recordID] = event
+        try? store?.savePendingEvent(event)
     }
 
     /// ack を適用し、カバーされたイベントを完了として取り除く。
@@ -38,14 +63,21 @@ public final class SyncOutbox {
             guard let applied = ack.appliedUpdatedAt(for: event.recordID) else { return false }
             return applied >= event.recordUpdatedAt
         }
+        guard !completed.isEmpty else { return }
         for recordID in completed.keys {
             eventsByRecordID.removeValue(forKey: recordID)
         }
+        try? store?.removePendingEvents(recordIDs: Set(completed.keys))
     }
 
     /// 未 ack のイベント一覧（再送・状態表示用）。
     public var pendingEvents: [SyncEvent] {
         Array(eventsByRecordID.values)
+    }
+
+    /// 未 ack のレコードID集合（イベントへの保留集合の申告に使う。レビュー 2-2）。
+    public var pendingRecordIDs: [UUID] {
+        Array(eventsByRecordID.keys)
     }
 
     public var pendingCount: Int {

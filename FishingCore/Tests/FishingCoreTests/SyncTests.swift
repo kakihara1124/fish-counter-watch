@@ -101,6 +101,32 @@ final class DTOConversionTests: XCTestCase {
         XCTAssertEqual(decoded, event)
         XCTAssertEqual(decoded.recordID, hitDTO.id)
     }
+
+    func testFractionalSecondDatesSurviveJSONRoundTrip() throws {
+        // レビュー 4-1: マージの重複判定と ack の完了条件は updatedAt の完全一致に
+        // 依存する。実運用の Date() は小数秒を持つため、往復後も == が成立することを固定する
+        let fractional = Date(timeIntervalSince1970: 100.123456)
+        let hitDTO = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 100.123456)
+        XCTAssertEqual(hitDTO.updatedAt, fractional)
+
+        let dtoData = try JSONEncoder().encode(hitDTO)
+        let decodedDTO = try JSONDecoder().decode(HitDTO.self, from: dtoData)
+        XCTAssertEqual(decodedDTO, hitDTO)
+        XCTAssertEqual(decodedDTO.updatedAt, fractional, "小数秒を含む Date が JSON 往復で完全一致する")
+
+        let event = SyncEvent(payload: .hit(hitDTO), sourceDeviceID: "watch-1", sentAt: fractional)
+        let eventData = try JSONEncoder().encode(event)
+        let decodedEvent = try JSONDecoder().decode(SyncEvent.self, from: eventData)
+        XCTAssertEqual(decodedEvent, event)
+        XCTAssertEqual(decodedEvent.recordUpdatedAt, fractional)
+
+        // ack の印も同様に往復で一致する（完了条件 applied >= event.updatedAt の前提）
+        let ack = SyncAck(marks: [SyncedRecordMark(recordID: hitDTO.id, updatedAt: fractional)])
+        let ackData = try JSONEncoder().encode(ack)
+        let decodedAck = try JSONDecoder().decode(SyncAck.self, from: ackData)
+        XCTAssertEqual(decodedAck, ack)
+        XCTAssertEqual(decodedAck.appliedUpdatedAt(for: hitDTO.id), fractional)
+    }
 }
 
 // MARK: - マージ規則
@@ -268,6 +294,8 @@ final class SyncOutboxTests: XCTestCase {
 private final class FakeTransport: SyncTransport {
     var onReceiveEvent: ((SyncEvent) -> Void)?
     var onReceiveAck: ((SyncAck) -> Void)?
+    var onActivated: (() -> Void)?
+    var onAckPublishFailed: ((SyncAck) -> Void)?
     weak var peer: FakeTransport?
     func activate() {}
     func send(event: SyncEvent) { peer?.onReceiveEvent?(event) }
@@ -310,5 +338,211 @@ final class SyncCoordinatorTests: XCTestCase {
         try phoneRepository.renameSpecies(id: species.id, to: "サワラ（大）")
         XCTAssertEqual(try watchRepository.speciesName(id: species.id), "サワラ（大）")
         XCTAssertEqual(phoneCoordinator.pendingCount, 0)
+    }
+}
+
+// MARK: - 記録するだけの Transport（再起動・剪定・再送テスト用）
+
+private final class RecordingTransport: SyncTransport {
+    var onReceiveEvent: ((SyncEvent) -> Void)?
+    var onReceiveAck: ((SyncAck) -> Void)?
+    var onActivated: (() -> Void)?
+    var onAckPublishFailed: ((SyncAck) -> Void)?
+    private(set) var sentEvents: [SyncEvent] = []
+    private(set) var publishedAcks: [SyncAck] = []
+    /// true の間、ack 公開を1回だけ失敗として扱い `onAckPublishFailed` を呼ぶ。
+    var failNextAckPublish = false
+    func activate() {}
+    func send(event: SyncEvent) { sentEvents.append(event) }
+    func publishAck(_ ack: SyncAck) {
+        if failNextAckPublish {
+            failNextAckPublish = false
+            onAckPublishFailed?(ack)
+            return
+        }
+        publishedAcks.append(ack)
+    }
+    func clearSentEvents() { sentEvents.removeAll() }
+}
+
+// MARK: - 同期状態の永続化（レビュー 2-1）
+
+final class SyncStateStoreTests: XCTestCase {
+
+    func testPendingEventsPersistAcrossStoreInstances() throws {
+        let container = try makeInMemoryContainer()
+        let event = SyncEvent(
+            payload: .hit(makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 300)),
+            sourceDeviceID: "watch-1",
+            sentAt: Date(timeIntervalSince1970: 300)
+        )
+
+        let store1 = SyncStateStore(context: ModelContext(container))
+        try store1.savePendingEvent(event)
+
+        // 新しいコンテキスト（＝再起動後）でも読み戻せる
+        let store2 = SyncStateStore(context: ModelContext(container))
+        let loaded = try store2.loadPendingEvents()
+        XCTAssertEqual(loaded, [event])
+
+        // ack 完了分は取り除かれ、再起動後も戻らない
+        try store2.removePendingEvents(recordIDs: [event.recordID])
+        let store3 = SyncStateStore(context: ModelContext(container))
+        XCTAssertTrue(try store3.loadPendingEvents().isEmpty)
+    }
+
+    func testAppliedMarksPersistAndKeepMax() throws {
+        let container = try makeInMemoryContainer()
+        let recordID = UUID()
+        let store1 = SyncStateStore(context: ModelContext(container))
+        try store1.saveAppliedMark(recordID: recordID, updatedAt: Date(timeIntervalSince1970: 200))
+        // 古い印では進まない
+        try store1.saveAppliedMark(recordID: recordID, updatedAt: Date(timeIntervalSince1970: 100))
+
+        let store2 = SyncStateStore(context: ModelContext(container))
+        XCTAssertEqual(try store2.loadAppliedMarks()[recordID], Date(timeIntervalSince1970: 200))
+    }
+}
+
+final class SyncRestartTests: XCTestCase {
+
+    func testOutboxSurvivesCoordinatorRestart() throws {
+        let container = try makeInMemoryContainer()
+
+        // 1代目: 相手に届かない transport で釣行開始 + ヒット → 未 ack が残る
+        let repository1 = TripRepository(context: ModelContext(container))
+        let transport1 = RecordingTransport()
+        let coordinator1 = SyncCoordinator(repository: repository1, transport: transport1, deviceID: "watch")
+        coordinator1.start()
+        let species = try repository1.addSpecies(name: "サワラ")
+        let trip = try repository1.startTrip()
+        try repository1.addHit(tripID: trip.id, speciesID: species.id)
+        let pendingBefore = coordinator1.pendingCount
+        XCTAssertGreaterThan(pendingBefore, 0)
+
+        // 2代目: 同じコンテナ・新しいコンテキスト = アプリ再起動相当
+        let repository2 = TripRepository(context: ModelContext(container))
+        let transport2 = RecordingTransport()
+        let coordinator2 = SyncCoordinator(repository: repository2, transport: transport2, deviceID: "watch")
+        coordinator2.start()
+        XCTAssertEqual(coordinator2.pendingCount, pendingBefore,
+                       "再起動しても未 ack イベントが復元され、未同期表示が消えない")
+        XCTAssertTrue(coordinator2.outbox.pendingEvents.contains { $0.recordID == trip.id })
+        XCTAssertTrue(coordinator2.outbox.pendingEvents.contains { $0.recordID == species.id })
+    }
+
+    func testAppliedMarksSurviveCoordinatorRestart() throws {
+        let container = try makeInMemoryContainer()
+
+        // 1代目: イベントを1件適用し、ack を公開する
+        let repository1 = TripRepository(context: ModelContext(container))
+        let transport1 = RecordingTransport()
+        let coordinator1 = SyncCoordinator(repository: repository1, transport: transport1, deviceID: "phone")
+        coordinator1.start()
+        let firstDTO = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 500)
+        transport1.onReceiveEvent?(SyncEvent(payload: .hit(firstDTO), sourceDeviceID: "watch"))
+        XCTAssertEqual(transport1.publishedAcks.last?.appliedUpdatedAt(for: firstDTO.id),
+                       Date(timeIntervalSince1970: 500))
+
+        // 2代目（再起動相当）: 別のイベントを受けたときの ack に、
+        // 再起動前の印も含まれていること（送信側の保留が解消し続ける）
+        let repository2 = TripRepository(context: ModelContext(container))
+        let transport2 = RecordingTransport()
+        let coordinator2 = SyncCoordinator(repository: repository2, transport: transport2, deviceID: "phone")
+        coordinator2.start()
+        let secondDTO = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 600)
+        var secondEvent = SyncEvent(payload: .hit(secondDTO), sourceDeviceID: "watch")
+        secondEvent.pendingRecordIDs = [firstDTO.id, secondDTO.id]
+        transport2.onReceiveEvent?(secondEvent)
+
+        let ack = transport2.publishedAcks.last
+        XCTAssertEqual(ack?.appliedUpdatedAt(for: firstDTO.id), Date(timeIntervalSince1970: 500),
+                       "再起動前の印が ack に残る")
+        XCTAssertEqual(ack?.appliedUpdatedAt(for: secondDTO.id), Date(timeIntervalSince1970: 600))
+    }
+}
+
+// MARK: - ack の剪定と失敗フォールバック（レビュー 2-2）
+
+final class SyncAckPruningTests: XCTestCase {
+
+    private func makePhoneCoordinator() throws -> (SyncCoordinator, RecordingTransport) {
+        let context = try makeInMemoryContext()
+        let repository = TripRepository(context: context)
+        let transport = RecordingTransport()
+        let coordinator = SyncCoordinator(repository: repository, transport: transport, deviceID: "phone")
+        coordinator.start()
+        return (coordinator, transport)
+    }
+
+    func testAckIsPrunedToPeerPendingSet() throws {
+        let (_, transport) = try makePhoneCoordinator()
+        let dtoA = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 100)
+        let dtoB = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 200)
+        // 保留集合の申告なしで2件適用 → ack は両方の印を含む
+        transport.onReceiveEvent?(SyncEvent(payload: .hit(dtoA), sourceDeviceID: "watch"))
+        transport.onReceiveEvent?(SyncEvent(payload: .hit(dtoB), sourceDeviceID: "watch"))
+        XCTAssertEqual(transport.publishedAcks.last?.marks.count, 2)
+
+        // 相手が「保留中は A と C だけ」と申告したら、ack はその積集合だけになる
+        // （B の印は落ちる。B は相手側で既に完了しているため不要）
+        let dtoC = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 300)
+        var eventC = SyncEvent(payload: .hit(dtoC), sourceDeviceID: "watch")
+        eventC.pendingRecordIDs = [dtoA.id, dtoC.id]
+        transport.onReceiveEvent?(eventC)
+
+        let ack = transport.publishedAcks.last
+        XCTAssertEqual(ack?.appliedUpdatedAt(for: dtoA.id), Date(timeIntervalSince1970: 100))
+        XCTAssertEqual(ack?.appliedUpdatedAt(for: dtoC.id), Date(timeIntervalSince1970: 300))
+        XCTAssertNil(ack?.appliedUpdatedAt(for: dtoB.id), "保留集合にない印は ack から剪定される")
+    }
+
+    func testAckPublishFailureFallsBackToReducedAck() throws {
+        let (_, transport) = try makePhoneCoordinator()
+        // 印を上限（fallbackAckMarks = 100）より多く作る
+        let total = SyncCoordinator.fallbackAckMarks + 50
+        for i in 0..<total {
+            let dto = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: TimeInterval(1_000 + i))
+            transport.onReceiveEvent?(SyncEvent(payload: .hit(dto), sourceDeviceID: "watch"))
+        }
+        XCTAssertEqual(transport.publishedAcks.last?.marks.count, total)
+
+        // 次の ack 公開が失敗したら、縮小 ack（新しい順に上限件数）で再送される
+        transport.failNextAckPublish = true
+        let extra = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 9_999)
+        transport.onReceiveEvent?(SyncEvent(payload: .hit(extra), sourceDeviceID: "watch"))
+
+        let fallbackAck = transport.publishedAcks.last
+        XCTAssertEqual(fallbackAck?.marks.count, SyncCoordinator.fallbackAckMarks,
+                       "失敗時は印を絞った縮小 ack が再送される（握りつぶさない）")
+        XCTAssertEqual(fallbackAck?.appliedUpdatedAt(for: extra.id), Date(timeIntervalSince1970: 9_999),
+                       "縮小 ack は新しい印を優先して含む")
+    }
+}
+
+// MARK: - アクティベーション回復時の自動再送（レビュー 2-3）
+
+final class SyncActivationResendTests: XCTestCase {
+
+    func testActivationTriggersResendOfPendingEvents() throws {
+        let context = try makeInMemoryContext()
+        let repository = TripRepository(context: context)
+        let transport = RecordingTransport()
+        let coordinator = SyncCoordinator(repository: repository, transport: transport, deviceID: "watch")
+        coordinator.start()
+
+        // ack が返らない相手への送信（未 ack が残る）
+        let trip = try repository.startTrip()
+        XCTAssertEqual(coordinator.pendingCount, 1)
+        XCTAssertEqual(transport.sentEvents.count, 1)
+
+        // セッション未アクティブの間に捨てられた想定で、送信履歴を消してから
+        // アクティベーション完了を通知すると、未 ack が自動で再送される
+        transport.clearSentEvents()
+        transport.onActivated?()
+        XCTAssertEqual(transport.sentEvents.count, 1, "アクティベーション回復で未 ack が再送される")
+        XCTAssertEqual(transport.sentEvents.first?.recordID, trip.id)
+        XCTAssertEqual(transport.sentEvents.first?.pendingRecordIDs, [trip.id],
+                       "再送時は保留集合の申告が最新の状態に更新される")
     }
 }

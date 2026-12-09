@@ -65,6 +65,32 @@ final class KeepLimitTests: XCTestCase {
         XCTAssertEqual(KeepLimit.remaining(keptCount: 4, limit: 10), 6)
     }
 
+    func testSmallLimits() {
+        // 上限1: 「接近」域は存在せず、未満 → 到達に直行する（割合ベース規則の帰結。
+        // レビュー 1-6 の仕様確認として現行規則を固定する）
+        XCTAssertEqual(KeepLimit.status(keptCount: 0, limit: 1), .under)
+        XCTAssertEqual(KeepLimit.status(keptCount: 1, limit: 1), .reached)
+        XCTAssertEqual(KeepLimit.remaining(keptCount: 0, limit: 1), 1)
+
+        // 上限2: キープ1は 80%（1.6）に届かないため未満
+        XCTAssertEqual(KeepLimit.status(keptCount: 0, limit: 2), .under)
+        XCTAssertEqual(KeepLimit.status(keptCount: 1, limit: 2), .under)
+        XCTAssertEqual(KeepLimit.status(keptCount: 2, limit: 2), .reached)
+
+        // 上限5: キープ4（=80%）から接近
+        XCTAssertEqual(KeepLimit.status(keptCount: 3, limit: 5), .under)
+        XCTAssertEqual(KeepLimit.status(keptCount: 4, limit: 5), .approaching)
+        XCTAssertEqual(KeepLimit.status(keptCount: 5, limit: 5), .reached)
+    }
+
+    func testZeroOrNegativeLimitIsNoLimit() {
+        // 上限 OFF は nil で表すが、0・負数が紛れても「上限なし」として扱う
+        XCTAssertEqual(KeepLimit.status(keptCount: 0, limit: 0), .noLimit)
+        XCTAssertEqual(KeepLimit.status(keptCount: 5, limit: 0), .noLimit)
+        XCTAssertEqual(KeepLimit.status(keptCount: 5, limit: -3), .noLimit)
+        XCTAssertNil(KeepLimit.remaining(keptCount: 0, limit: 0))
+    }
+
     func testStatusUsesKeptCountNotTotal() {
         // 総数10でもリリース3ならキープ7 → 上限10には未到達
         let tripID = UUID()

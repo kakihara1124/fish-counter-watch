@@ -29,6 +29,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public var keepLimit: Int?
     public var memo: String
     public var tideSnapshot: TideSnapshot?
+    public var currentSpeciesID: UUID?
 
     public init(
         id: UUID,
@@ -46,7 +47,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
         placeID: UUID?,
         keepLimit: Int?,
         memo: String,
-        tideSnapshot: TideSnapshot?
+        tideSnapshot: TideSnapshot?,
+        currentSpeciesID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -64,6 +66,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         self.keepLimit = keepLimit
         self.memo = memo
         self.tideSnapshot = tideSnapshot
+        self.currentSpeciesID = currentSpeciesID
     }
 
     public init(_ trip: Trip) {
@@ -83,7 +86,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             placeID: trip.placeID,
             keepLimit: trip.keepLimit,
             memo: trip.memo,
-            tideSnapshot: trip.tideSnapshot
+            tideSnapshot: trip.tideSnapshot,
+            currentSpeciesID: trip.currentSpeciesID
         )
     }
 
@@ -96,7 +100,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             kind: kind,
             keepLimit: keepLimit,
             latitude: latitude,
-            longitude: longitude
+            longitude: longitude,
+            currentSpeciesID: currentSpeciesID
         )
         apply(to: trip)
         return trip
@@ -119,6 +124,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         trip.keepLimit = keepLimit
         trip.memo = memo
         trip.tideSnapshot = tideSnapshot
+        trip.currentSpeciesID = currentSpeciesID
     }
 }
 

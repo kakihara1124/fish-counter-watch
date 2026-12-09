@@ -39,6 +39,8 @@ public final class TripRepository {
     // MARK: - 釣行（Trip）
 
     /// 釣行を開始する。即時 save し、Trip のスナップショットを同期層へ渡す。
+    /// `currentSpeciesID` は本命魚種（開始時点で選択中の魚種）。永続化されるため、
+    /// 初ヒット前に再起動しても選択が復元される（レビュー 1-1）。
     @discardableResult
     public func startTrip(
         kind: TripKind = .boat,
@@ -46,7 +48,8 @@ public final class TripRepository {
         latitude: Double? = nil,
         longitude: Double? = nil,
         timeZoneID: String = TimeZone.current.identifier,
-        startedAt: Date = Date()
+        startedAt: Date = Date(),
+        currentSpeciesID: UUID? = nil
     ) throws -> Trip {
         let trip = Trip(
             startedAt: startedAt,
@@ -54,7 +57,8 @@ public final class TripRepository {
             kind: kind,
             keepLimit: keepLimit,
             latitude: latitude,
-            longitude: longitude
+            longitude: longitude,
+            currentSpeciesID: currentSpeciesID
         )
         context.insert(trip)
         try context.save()
@@ -88,9 +92,17 @@ public final class TripRepository {
     }
 
     /// 釣行を終了する（state = finished、endedAt を記録）。即時 save。
+    ///
+    /// 冪等（レビュー 1-4）: 既に終了済みの Trip に対して再度呼んでも no-op とし、
+    /// `endedAt` / `updatedAt` を上書きしない（UI の二重タップや復元フローの
+    /// 重なりで釣行時間が静かに延びるのを防ぐ）。その場合は既存の Trip を
+    /// そのまま返し、同期ペイロードも発火しない。
     @discardableResult
     public func finishTrip(tripID: UUID, endedAt: Date = Date()) throws -> Trip? {
         guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        if trip.state == .finished {
+            return trip
+        }
         trip.state = .finished
         trip.endedAt = endedAt
         trip.updatedAt = Date()
@@ -100,6 +112,14 @@ public final class TripRepository {
     }
 
     /// 釣行を論理削除する（履歴からの削除。物理削除は v1 では行わない。§2.1）。
+    ///
+    /// 配下の Hit の扱い（レビュー 1-3 で責務を明記）:
+    /// 本メソッドは配下 Hit を一括論理削除**しない**。Hit は独立レコードとして
+    /// 残り、同期の収束（削除は Trip のスナップショットだけで伝播する）を
+    /// 単純に保つ。その代わり、**全釣行横断の集計・分析・全データ書き出しは
+    /// 必ず `allValidHits()` を経由し、削除済み Trip の Hit を除外する**こと。
+    /// これは本リポジトリの責務としてここに明記する（`hits(tripID:)` は
+    /// 釣行単位の取得であり、削除済み Trip に対して使うのは呼び出し側の判断）。
     @discardableResult
     public func deleteTrip(tripID: UUID) throws -> Trip? {
         guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
@@ -110,13 +130,34 @@ public final class TripRepository {
         return trip
     }
 
+    /// 全釣行横断の有効な Hit 一覧（集計・分析・全データ書き出し用）。
+    ///
+    /// 論理削除済みの Hit に加え、**削除済み Trip に属する Hit と、
+    /// 対応する Trip が存在しない Hit を除外する**（レビュー 1-3 の担保）。
+    /// 横断集計・書き出しはこのヘルパーを経由すること。
+    public func allValidHits() throws -> [Hit] {
+        let validTripIDs = Set(try allTrips().map(\.id))
+        let descriptor = FetchDescriptor<Hit>(
+            sortBy: [SortDescriptor(\.caughtAt, order: .forward)]
+        )
+        return try context.fetch(descriptor).filter {
+            !$0.isDeleted && validTripIDs.contains($0.tripID)
+        }
+    }
+
     // MARK: - ヒット（Hit）
 
     /// +1（ヒット追加）。**追加と同時に save する**（即時永続化。§1.4）。
     ///
-    /// `speciesID` は「いま選択中の魚種」を呼び出し側が渡す。魚種切替は永続化対象の
-    /// 状態ではなく、次の +1 が使う魚種の選択として扱う（現在魚種の復元については
-    /// `currentSpeciesID(forTrip:)` のコメントを参照）。
+    /// `speciesID` は「いま選択中の魚種」を呼び出し側が渡す。+1 した魚種が
+    /// そのまま現在魚種になるため、Trip の `currentSpeciesID` も合わせて
+    /// 更新する（変わった場合のみ Trip のスナップショットも同期発火する）。
+    ///
+    /// 状態検証（レビュー 1-5）: 次の場合は `RepositoryError` を投げて拒否する。
+    /// - Trip が存在しない（`tripNotFound`。孤児 Hit を作らない）
+    /// - Trip が論理削除済み（`tripDeleted`）
+    /// - origin が .watch / .phone で Trip が進行中でない（`tripNotActive`）。
+    ///   終了済み Trip への追加は事後修正（origin.manual）のみ許可する（§3.5 の前提）
     @discardableResult
     public func addHit(
         tripID: UUID,
@@ -126,20 +167,36 @@ public final class TripRepository {
         sizeCm: Double? = nil,
         origin: HitOrigin = .watch
     ) throws -> Hit {
+        guard let trip = try fetchTrip(id: tripID) else {
+            throw RepositoryError.tripNotFound(tripID)
+        }
+        if trip.isDeleted {
+            throw RepositoryError.tripDeleted(tripID)
+        }
+        if origin != .manual, trip.state != .active {
+            throw RepositoryError.tripNotActive(tripID)
+        }
         // Hit の timeZoneID は Trip と揃える（§2.3: 通常は Trip と同一）。
-        let trip = try fetchTrip(id: tripID)
         let hit = Hit(
             tripID: tripID,
             speciesID: speciesID,
             caughtAt: caughtAt,
-            timeZoneID: trip?.timeZoneID ?? TimeZone.current.identifier,
+            timeZoneID: trip.timeZoneID,
             isKept: isKept,
             sizeCm: sizeCm,
             origin: origin
         )
         context.insert(hit)
+        let speciesChanged = trip.currentSpeciesID != speciesID
+        if speciesChanged {
+            trip.currentSpeciesID = speciesID
+            trip.updatedAt = Date()
+        }
         try context.save()
         emit(.hit(HitDTO(hit)))
+        if speciesChanged {
+            emit(.trip(TripDTO(trip)))
+        }
         return hit
     }
 
@@ -189,12 +246,115 @@ public final class TripRepository {
 
     /// 現在の魚種（カウンター主表示の魚種）の復元。
     ///
-    /// 技術設計書 §2.2 は Trip に「現在魚種」フィールドを持たない設計のため、
-    /// 最後の有効 Hit の魚種から導出する。ヒットがまだ無い釣行では nil
-    /// （本命の選択はアプリ実行中の UI 状態として保持し、初ヒットで Hit 側に残る）。
+    /// Trip に永続化された `currentSpeciesID` を返す（レビュー 1-1）。
+    /// フィールドが未設定（旧データ等）の場合のみ、最後の有効 Hit の魚種から
+    /// 導出するフォールバックを使う。どちらも無い場合は nil
+    /// （＝まだ魚種が選ばれていない）。
     public func currentSpeciesID(forTrip tripID: UUID) throws -> UUID? {
+        if let trip = try fetchTrip(id: tripID), let current = trip.currentSpeciesID {
+            return current
+        }
         let all = try hits(tripID: tripID)
         return Undo.target(in: all)?.speciesID
+    }
+
+    /// 魚種切替（現在魚種の変更）を永続化する（レビュー 1-1）。
+    ///
+    /// 切替は「次の +1 が使う魚種の選択」であると同時に永続化イベントであり、
+    /// 切替直後・初ヒット前にアプリが再起動しても選択は失われない。
+    /// Undo で最後の Hit が消えても選択は巻き戻らない（選択は Hit から
+    /// 導出するものではなく、独立した状態として保持するため）。
+    @discardableResult
+    public func setCurrentSpecies(tripID: UUID, speciesID: UUID) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        trip.currentSpeciesID = speciesID
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
+    }
+
+    // MARK: - 事後修正（履歴詳細／iPhone 側の責務。レビュー 1-2）
+
+    /// 任意の Hit を論理削除する（事後修正の「ヒットの削除」）。
+    ///
+    /// `undoLastHit` が「最後の1件」専用なのに対し、こちらは履歴詳細から
+    /// 任意の1件を消すための API。物理削除はしない（同期で削除が伝播する）。
+    @discardableResult
+    public func deleteHit(hitID: UUID) throws -> Hit? {
+        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        hit.isDeleted = true
+        hit.updatedAt = Date()
+        try context.save()
+        emit(.hit(HitDTO(hit)))
+        return hit
+    }
+
+    /// Hit の魚種を変更する（事後修正）。総数・キープ数は変わらず、
+    /// 魚種別の内訳だけが移る。
+    @discardableResult
+    public func setHitSpecies(hitID: UUID, speciesID: UUID) throws -> Hit? {
+        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        hit.speciesID = speciesID
+        hit.updatedAt = Date()
+        try context.save()
+        emit(.hit(HitDTO(hit)))
+        return hit
+    }
+
+    /// Hit のサイズを設定する（事後修正）。内部保存は常に cm（§2.3）。
+    /// nil を渡すとサイズ未記録に戻す。
+    @discardableResult
+    public func setHitSize(hitID: UUID, sizeCm: Double?) throws -> Hit? {
+        guard let hit = try fetchHit(id: hitID), !hit.isDeleted else { return nil }
+        hit.sizeCm = sizeCm
+        hit.updatedAt = Date()
+        try context.save()
+        emit(.hit(HitDTO(hit)))
+        return hit
+    }
+
+    /// 直近のキープ中 Hit をリリースに切り替える（決定事項Bの対象選定ヘルパー）。
+    ///
+    /// 対象は「論理削除されておらず、キープ中（isKept = true）のうち
+    /// ヒット時刻が最も新しい1件」。選定基準は Undo と同じ
+    /// （caughtAt → createdAt → id）で決定的に選ぶ。
+    /// 対象がなければ nil。総数は変わらず、キープ数だけが1減る。
+    @discardableResult
+    public func releaseMostRecentKeptHit(tripID: UUID) throws -> Hit? {
+        let all = try hits(tripID: tripID)
+        let kept = all.filter { !$0.isDeleted && $0.isKept }
+        guard let target = kept.max(by: { lhs, rhs in
+            if lhs.caughtAt != rhs.caughtAt { return lhs.caughtAt < rhs.caughtAt }
+            if lhs.createdAt != rhs.createdAt { return lhs.createdAt < rhs.createdAt }
+            return lhs.id.uuidString < rhs.id.uuidString
+        }) else { return nil }
+        return try setHitKept(hitID: target.id, isKept: false)
+    }
+
+    /// 釣行メモを編集する（事後修正）。
+    @discardableResult
+    public func updateTripMemo(tripID: UUID, memo: String) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        trip.memo = memo
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
+    }
+
+    /// 潮汐スナップショットを後追いで更新する（§4.3）。
+    ///
+    /// キャッシュ未取得で開始した釣行について、取得でき次第スナップショットを
+    /// 埋めるための書き込み口。nil を渡すと未取得の状態に戻す。
+    @discardableResult
+    public func updateTripTideSnapshot(tripID: UUID, snapshot: TideSnapshot?) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isDeleted else { return nil }
+        trip.tideSnapshot = snapshot
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
     }
 
     // MARK: - 魚種マスタ（Species）
@@ -227,7 +387,7 @@ public final class TripRepository {
     /// 同名の有効な魚種が既にあれば新規作成せず既存を返す。
     @discardableResult
     public func addSpecies(name: String) throws -> Species {
-        if let existing = try speciesCandidates().first(where: { $0.name == name }) {
+        if let existing = try speciesWithName(name) {
             return existing
         }
         let maxOrder = try speciesCandidates().map(\.sortOrder).max() ?? -1
@@ -242,9 +402,16 @@ public final class TripRepository {
     ///
     /// Hit は speciesID 参照のため、ここで `name` を変えるだけで
     /// **過去の全記録の表示名に自動で反映される**（文字列のコピーは存在しない）。
+    ///
+    /// 重複チェック（レビュー 5-3）: 別の有効な魚種と同名への改名は拒否し、
+    /// nil を返す（名前は変更されない）。追加・改名・プリセット投入の
+    /// 全経路で `speciesWithName` の一意性チェックを共有する。
     @discardableResult
     public func renameSpecies(id: UUID, to newName: String) throws -> Species? {
         guard let species = try fetchSpecies(id: id), !species.isDeleted else { return nil }
+        if try speciesWithName(newName, excludingID: id) != nil {
+            return nil
+        }
         species.name = newName
         species.updatedAt = Date()
         try context.save()
@@ -270,9 +437,10 @@ public final class TripRepository {
 
     /// 地域プリセットを投入する（重複投入防止つき）。
     ///
-    /// 既に同プリセット由来・同名の魚種があれば（論理削除済みでも）再投入しない。
-    /// 論理削除済みを含めて判定するのは、ユーザーが消した魚種が
-    /// 再投入で「復活」してしまわないようにするため。
+    /// 既に同名の魚種があれば（由来・論理削除済みを問わず）再投入しない
+    /// （レビュー 5-3）。ユーザーが手動で同名魚種を追加済みの場合に
+    /// プリセット側で同名が二重にできるのを防ぎ、かつユーザーが消した
+    /// 魚種が再投入で「復活」してしまわないようにするため。
     /// 戻り値は今回新規に投入された魚種。
     @discardableResult
     public func seedSpeciesPresets(
@@ -281,7 +449,6 @@ public final class TripRepository {
     ) throws -> [Species] {
         let descriptor = FetchDescriptor<Species>()
         let existing = try context.fetch(descriptor)
-            .filter { $0.regionPresetID == regionPresetID }
         let existingNames = Set(existing.map(\.name))
         let newItems = items.filter { !existingNames.contains($0.name) }
         guard !newItems.isEmpty else { return [] }
@@ -356,6 +523,14 @@ public final class TripRepository {
     private func fetchSpecies(id: UUID) throws -> Species? {
         let descriptor = FetchDescriptor<Species>(predicate: #Predicate { $0.id == id })
         return try context.fetch(descriptor).first
+    }
+
+    /// 同名の有効な魚種を探す（名前の一意性チェックの共通実装。レビュー 5-3）。
+    /// 追加・改名・プリセット投入の全経路でこの判定を共有する。
+    private func speciesWithName(_ name: String, excludingID: UUID? = nil) throws -> Species? {
+        try context.fetch(FetchDescriptor<Species>()).first {
+            !$0.isDeleted && $0.id != excludingID && $0.name == name
+        }
     }
 
     private func fetchPlace(id: UUID) throws -> Place? {

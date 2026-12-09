@@ -51,17 +51,26 @@ public struct SyncEvent: Codable, Sendable, Equatable, Identifiable {
     public var sourceDeviceID: String
     /// イベント生成時刻（診断用。マージ判定はレコードの `updatedAt` で行う）。
     public var sentAt: Date
+    /// 送信時点で送信側が保留中（未 ack）のレコード集合（レビュー 2-2 対応）。
+    ///
+    /// 受信側は ack の印をこの集合との積集合に絞って返すことで、累積 ack が
+    /// 無制限に肥大するのを防ぐ。nil は「集合が申告されていない」（旧形式の
+    /// イベント等）ことを表し、その場合の受信側は上限付きの全印で応答する。
+    /// 空配列は「保留なし」の申告であり、nil とは意味が異なる。
+    public var pendingRecordIDs: [UUID]?
 
     public init(
         id: UUID = UUID(),
         payload: SyncPayload,
         sourceDeviceID: String,
-        sentAt: Date = Date()
+        sentAt: Date = Date(),
+        pendingRecordIDs: [UUID]? = nil
     ) {
         self.id = id
         self.payload = payload
         self.sourceDeviceID = sourceDeviceID
         self.sentAt = sentAt
+        self.pendingRecordIDs = pendingRecordIDs
     }
 
     public var recordID: UUID { payload.recordID }

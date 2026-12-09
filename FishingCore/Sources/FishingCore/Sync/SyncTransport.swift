@@ -16,6 +16,18 @@ public protocol SyncTransport: AnyObject {
     var onReceiveEvent: ((SyncEvent) -> Void)? { get set }
     /// ack を受信したときに呼ばれる。
     var onReceiveAck: ((SyncAck) -> Void)? { get set }
+    /// セッションが送信可能になったときに呼ばれる（レビュー 2-3 対応）。
+    ///
+    /// アクティベーション完了・到達可能性の回復が契機。`SyncCoordinator` は
+    /// これを受けて未 ack イベントを自動で再送する。セッション未アクティブの
+    /// 間に `send(event:)` で捨てられた送信は、この経路で回復する。
+    var onActivated: (() -> Void)? { get set }
+    /// ack の公開に失敗したときに呼ばれる（レビュー 2-2 対応）。
+    ///
+    /// 失敗した ack が渡る。`SyncCoordinator` はこれを受けて、印を絞った
+    /// 縮小 ack で再送を試みる。失敗を握りつぶして「ある日を境に全 ack が
+    /// 黙って止まる」事態を防ぐための通知。
+    var onAckPublishFailed: ((SyncAck) -> Void)? { get set }
 
     /// 伝送を開始する（セッションのアクティベート）。
     func activate()
@@ -50,6 +62,8 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
 
     public var onReceiveEvent: ((SyncEvent) -> Void)?
     public var onReceiveAck: ((SyncAck) -> Void)?
+    public var onActivated: (() -> Void)?
+    public var onAckPublishFailed: ((SyncAck) -> Void)?
 
     private let session: WCSession?
 
@@ -70,9 +84,18 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
     }
 
     public func publishAck(_ ack: SyncAck) {
-        guard let session, session.activationState == .activated else { return }
-        guard let data = try? JSONEncoder().encode(ack) else { return }
-        try? session.updateApplicationContext([Keys.ack: data])
+        guard let session, session.activationState == .activated,
+              let data = try? JSONEncoder().encode(ack) else {
+            // 失敗を握りつぶさず通知する（レビュー 2-2）。
+            // Coordinator 側が縮小 ack で再送を試みる。
+            onAckPublishFailed?(ack)
+            return
+        }
+        do {
+            try session.updateApplicationContext([Keys.ack: data])
+        } catch {
+            onAckPublishFailed?(ack)
+        }
     }
 
     // MARK: - WCSessionDelegate
@@ -82,10 +105,23 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
         activationDidCompleteWith activationState: WCSessionActivationState,
         error: Error?
     ) {
-        // 最小実装では状態遷移に応じた追加処理はしない。
-        // 未送信イベントの再送は SyncCoordinator.resendPending() を
-        // アプリ側の接続回復イベントから呼ぶ想定。
+        // アクティベーションが完了したら送信可能になったことを通知する
+        // （レビュー 2-3）。Coordinator は未 ack イベントを自動再送する。
+        // コールドスタート直後の釣行開始で、未アクティブの間に捨てられた
+        // 送信はこの経路で回復する。
+        if activationState == .activated, error == nil {
+            onActivated?()
+        }
     }
+
+    #if os(iOS)
+    public func sessionReachabilityDidChange(_ session: WCSession) {
+        // 到達可能性の回復も同じ再送経路に寄せる（レビュー 2-3）。
+        if session.isReachable {
+            onActivated?()
+        }
+    }
+    #endif
 
     public func session(_ session: WCSession, didReceiveUserInfo userInfo: [String: Any]) {
         guard let data = userInfo[Keys.event] as? Data,

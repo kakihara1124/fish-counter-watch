@@ -8,6 +8,13 @@ func makeInMemoryContext() throws -> ModelContext {
     return ModelContext(container)
 }
 
+/// テスト用のインメモリ ModelContainer を作る。
+/// 同じコンテナから複数のコンテキストを作ることで、アプリ再起動
+/// （新しいコンテキストで同じストアを開き直す）を模擬できる。
+func makeInMemoryContainer() throws -> ModelContainer {
+    try ModelContainer.fishingCore(isStoredInMemoryOnly: true)
+}
+
 /// テスト用の Hit ファクトリ。
 func makeHit(
     tripID: UUID,

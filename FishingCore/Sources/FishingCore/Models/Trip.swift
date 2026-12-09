@@ -32,6 +32,13 @@ public final class Trip {
     public var longitude: Double? = nil
     /// 後付けの場所（M7b）。未設定は nil（「場所未設定」）。
     public var placeID: UUID? = nil
+    /// 現在選択中の魚種（カウンター主表示の魚種）。
+    ///
+    /// レビュー 1-1 対応で追加（当初 §2.2 は「最後の有効 Hit から導出」する設計だったが、
+    /// 切替直後・初ヒット前の再起動で選択が失われるため、切替を永続化イベントにした。
+    /// 経緯は tech-design-v1.md §2.2 の変更履歴を参照）。
+    /// nil は「まだ選択されていない」状態で、その場合のみ導出にフォールバックする。
+    public var currentSpeciesID: UUID? = nil
     /// この釣行のキープ上限。nil ＝ 上限なし（OFF）。開始時に設定の既定値をコピーして保持する。
     public var keepLimit: Int? = nil
     /// 自由メモ（分析対象外）。
@@ -46,7 +53,8 @@ public final class Trip {
         kind: TripKind = .boat,
         keepLimit: Int? = nil,
         latitude: Double? = nil,
-        longitude: Double? = nil
+        longitude: Double? = nil,
+        currentSpeciesID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = startedAt
@@ -57,5 +65,6 @@ public final class Trip {
         self.keepLimit = keepLimit
         self.latitude = latitude
         self.longitude = longitude
+        self.currentSpeciesID = currentSpeciesID
     }
 }

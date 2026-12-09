@@ -38,6 +38,15 @@ final class SpeciesOrderingTests: XCTestCase {
         XCTAssertEqual(sorted.map(\.name), ["サワラ"])
     }
 
+    func testNameOrderIsJapaneseSyllabaryOrder() {
+        // 50音順（.name モード）。設定で切替できる決定事項のため最低限を固定する
+        let tai = Species(name: "タイ", sortOrder: 0)
+        let aji = Species(name: "アジ", sortOrder: 1)
+        let sawara = Species(name: "サワラ", sortOrder: 2)
+        let sorted = SpeciesOrdering.sorted([tai, sawara, aji], counts: [:], mode: .name)
+        XCTAssertEqual(sorted.map(\.name), ["アジ", "サワラ", "タイ"])
+    }
+
     func testManualOrderUsesSortOrder() {
         let aji = Species(name: "アジ", sortOrder: 1)
         let sawara = Species(name: "サワラ", sortOrder: 0)
