@@ -71,8 +71,11 @@ public final class TripRepository {
     /// 正常系では最大1件。万一複数あれば開始が最も新しいものを返す
     /// （残りは不整合データとして呼び出し側で終了扱いにする等の判断を委ねる）。
     public func activeTrip() throws -> Trip? {
+        // #Predicate 内で enum ケースを直接参照するとマクロ展開で
+        // 「key path cannot refer to enum case」になるため、値を定数に捕捉して比較する。
+        let activeState = TripState.active
         let descriptor = FetchDescriptor<Trip>(
-            predicate: #Predicate { $0.state == TripState.active && !$0.isDeleted },
+            predicate: #Predicate { $0.state == activeState && !$0.isDeleted },
             sortBy: [SortDescriptor(\.startedAt, order: .reverse)]
         )
         return try context.fetch(descriptor).first
