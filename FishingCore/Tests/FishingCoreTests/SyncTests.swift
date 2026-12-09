@@ -476,7 +476,10 @@ final class SyncAckPruningTests: XCTestCase {
     }
 
     func testAckIsPrunedToPeerPendingSet() throws {
-        let (_, transport) = try makePhoneCoordinator()
+        let (coordinator, transport) = try makePhoneCoordinator()
+        // coordinator は weak 参照で transport にぶら下がるため、テスト中は保持する
+        // （破棄すると即解放され、受信イベントが処理されなくなる）
+        defer { withExtendedLifetime(coordinator) {} }
         let dtoA = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 100)
         let dtoB = makeHitDTO(tripID: UUID(), speciesID: UUID(), updatedAt: 200)
         // 保留集合の申告なしで2件適用 → ack は両方の印を含む
@@ -498,7 +501,10 @@ final class SyncAckPruningTests: XCTestCase {
     }
 
     func testAckPublishFailureFallsBackToReducedAck() throws {
-        let (_, transport) = try makePhoneCoordinator()
+        let (coordinator, transport) = try makePhoneCoordinator()
+        // coordinator は weak 参照で transport にぶら下がるため、テスト中は保持する
+        // （破棄すると即解放され、受信イベントが処理されなくなる）
+        defer { withExtendedLifetime(coordinator) {} }
         // 印を上限（fallbackAckMarks = 100）より多く作る
         let total = SyncCoordinator.fallbackAckMarks + 50
         for i in 0..<total {
