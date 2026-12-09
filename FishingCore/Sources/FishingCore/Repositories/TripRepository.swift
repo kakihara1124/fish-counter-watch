@@ -361,6 +361,28 @@ public final class TripRepository {
         return trip
     }
 
+    /// 開始時 GPS 座標を後追いで記録する（要件 M7b）。
+    ///
+    /// 釣行開始のタイミングでは位置の取得が間に合わない（許可ダイアログの
+    /// 応答待ち・fix の取得待ち）ため、開始は座標なしで即座に行い、
+    /// 取得でき次第ここで埋める。開始操作を位置取得でブロックしないための
+    /// 分離であり、座標は「開始時の1回取得」の値だけを受け付ける前提。
+    /// 座標は端末内のみに保存し、共有画像・CSV には含めない（モデルの doc 参照）。
+    @discardableResult
+    public func updateTripCoordinates(
+        tripID: UUID,
+        latitude: Double,
+        longitude: Double
+    ) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
+        trip.latitude = latitude
+        trip.longitude = longitude
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
+    }
+
     /// 潮汐スナップショットを後追いで更新する（§4.3）。
     ///
     /// キャッシュ未取得で開始した釣行について、取得でき次第スナップショットを

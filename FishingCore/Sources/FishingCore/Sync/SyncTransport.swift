@@ -37,6 +37,23 @@ public protocol SyncTransport: AnyObject {
     func publishAck(_ ack: SyncAck)
 }
 
+/// アプリ設定（iPhone → Watch）の配信チャネル（フェーズA残作業・レビュー 中-1 対応）。
+///
+/// 設定は「最新の状態で上書きされる」applicationContext で送る（ack と同じ経路）。
+/// ただし applicationContext は辞書全体の置き換えであるため、ack と設定は
+/// **同じ辞書にキーを分けて併載**しないと、片方の公開がもう片方を消してしまう。
+/// その併載の管理は `WatchConnectivityTransport` が担う（直近の ack と設定を
+/// 保持し、どちらが更新されても両方入った辞書を送り直す）。
+///
+/// ペイロードは `AppSettings`（Domain）を JSON エンコードした `Data`。
+/// 中身の解釈はアプリ側の責務で、本チャネルは不透明な Data として運ぶ。
+public protocol AppSettingsChannel: AnyObject {
+    /// 設定を受信したときに呼ばれる（Watch 側）。
+    var onReceiveSettings: ((Data) -> Void)? { get set }
+    /// 設定を公開する（iPhone 側）。次に相手が起動・復帰した時点で届く。
+    func publishSettings(_ data: Data)
+}
+
 #if canImport(WatchConnectivity)
 import WatchConnectivity
 
@@ -53,17 +70,26 @@ import WatchConnectivity
 /// - 到達可能性（reachable）を使うリアルタイム経路（sendMessage）は v1 では使わない。
 ///   釣行中の iPhone ミラー表示は transferUserInfo の到着で更新されれば十分とし、
 ///   正データの経路と一本化する（§3.2 の「正は transferUserInfo 側」の原則）
-public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessionDelegate {
+public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSettingsChannel, WCSessionDelegate {
 
     private enum Keys {
         static let event = "syncEvent"
         static let ack = "syncAck"
+        static let settings = "appSettings"
     }
 
     public var onReceiveEvent: ((SyncEvent) -> Void)?
     public var onReceiveAck: ((SyncAck) -> Void)?
     public var onActivated: (() -> Void)?
     public var onAckPublishFailed: ((SyncAck) -> Void)?
+    public var onReceiveSettings: ((Data) -> Void)?
+
+    /// applicationContext に併載する直近の ack（JSON Data）。
+    /// ack と設定は同じ辞書を共有するため、片方だけ送り直すと他方が消える。
+    /// 両方を保持し、更新のたびに揃えて送る。
+    private var lastAckData: Data?
+    /// applicationContext に併載する直近のアプリ設定（JSON Data）。iPhone 側のみが持つ。
+    private var lastSettingsData: Data?
 
     private let session: WCSession?
 
@@ -91,10 +117,41 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
             onAckPublishFailed?(ack)
             return
         }
-        do {
-            try session.updateApplicationContext([Keys.ack: data])
-        } catch {
+        lastAckData = data
+        if !publishApplicationContext() {
+            // context の更新自体に失敗した場合も、握りつぶさず通知する（レビュー 2-2）。
             onAckPublishFailed?(ack)
+        }
+    }
+
+    public func publishSettings(_ data: Data) {
+        lastSettingsData = data
+        publishApplicationContext()
+    }
+
+    /// 直近の ack と設定を揃えた辞書で applicationContext を更新する。
+    /// 戻り値は更新できたかどうか（セッション未アクティブ・例外時は false）。
+    ///
+    /// セッション未アクティブの間は送れないが、保持した値は残るため、
+    /// アクティベーション完了時（`onActivated` のタイミング）に Coordinator の
+    /// 再送フローと合わせて次回の publish で回復する。設定については
+    /// アプリ側が起動時にも再送するため、ここで黙って保持するだけでよい。
+    @discardableResult
+    private func publishApplicationContext() -> Bool {
+        guard let session, session.activationState == .activated else { return false }
+        var context: [String: Any] = [:]
+        if let lastAckData {
+            context[Keys.ack] = lastAckData
+        }
+        if let lastSettingsData {
+            context[Keys.settings] = lastSettingsData
+        }
+        guard !context.isEmpty else { return false }
+        do {
+            try session.updateApplicationContext(context)
+            return true
+        } catch {
+            return false
         }
     }
 
@@ -110,6 +167,8 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
         // コールドスタート直後の釣行開始で、未アクティブの間に捨てられた
         // 送信はこの経路で回復する。
         if activationState == .activated, error == nil {
+            // 未アクティブの間に保持していた ack／設定があれば、この時点で送り直す。
+            publishApplicationContext()
             onActivated?()
         }
     }
@@ -133,9 +192,15 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, WCSessio
         _ session: WCSession,
         didReceiveApplicationContext applicationContext: [String: Any]
     ) {
-        guard let data = applicationContext[Keys.ack] as? Data,
-              let ack = try? JSONDecoder().decode(SyncAck.self, from: data) else { return }
-        onReceiveAck?(ack)
+        // ack と設定は同じ辞書に併載されて届く。キーの有無でそれぞれ処理する
+        // （片方だけの辞書もあり得るため、早期 return で束ねない）。
+        if let data = applicationContext[Keys.ack] as? Data,
+           let ack = try? JSONDecoder().decode(SyncAck.self, from: data) {
+            onReceiveAck?(ack)
+        }
+        if let data = applicationContext[Keys.settings] as? Data {
+            onReceiveSettings?(data)
+        }
     }
 
     #if os(iOS)
