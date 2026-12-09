@@ -6,8 +6,10 @@ let package = Package(
     platforms: [
         .iOS(.v26),
         .watchOS(.v26),
-        // テストを Mac 上の Xcode で実行するために宣言する（製品ターゲットは iOS / watchOS のみ）
-        .macOS(.v26)
+        // macOS はテスト実行ホスト専用の宣言（製品ターゲットは iOS / watchOS のみ）。
+        // CI ランナー（macos-15）の OS でテストバンドルを実行できるよう、
+        // 下限はランナー OS 以下に保つ（v26 にすると deployment target 不一致で実行不可）。
+        .macOS(.v15)
     ],
     products: [
         .library(name: "FishingCore", targets: ["FishingCore"])
