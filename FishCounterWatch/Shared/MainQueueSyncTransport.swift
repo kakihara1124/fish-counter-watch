@@ -10,12 +10,22 @@ import FishingCore
 /// そこで受信系のコールバックを全てメインキューへディスパッチしてから
 /// Coordinator に渡す。送信系（activate / send / publishAck）はそのまま委譲する。
 ///
-/// 並行性について: コールバック用プロパティは `SyncCoordinator.start()` の
-/// 配線時（＝ `activate()` が呼ばれる前）にメインキューで設定され、以降は
-/// 読み取りのみになる。そのため WCSession のキューからの読み取りと競合しない
-/// という前提で `@unchecked Sendable` とする。
-final class MainQueueSyncTransport: SyncTransport, @unchecked Sendable {
+/// 実装上の注意（Swift 6 の並行性チェックへの対応）:
+/// 本クラスのインスタンス自体を WCSession 側のクロージャで捕捉すると、
+/// 可変状態を持つ非 Sendable クラスの受け渡しとして弾かれる。そのため
+/// クロージャからは弱参照ボックスだけを捕捉し、メインキュー側でボックス
+/// 経由で本クラスへ辿る。ボックスが受け渡すのは参照のみで、ハンドラの
+/// 設定（配線時・メイン）と読み取り（メインキュー上）が競合しない前提で
+/// `@unchecked Sendable` とする。
+final class MainQueueSyncTransport: SyncTransport {
+
+    /// 本クラスへの弱参照だけを持つ受け渡し用の箱。
+    private final class WeakBox: @unchecked Sendable {
+        weak var target: MainQueueSyncTransport?
+    }
+
     private let inner: WatchConnectivityTransport
+    private let box = WeakBox()
 
     var onReceiveEvent: ((SyncEvent) -> Void)?
     var onReceiveAck: ((SyncAck) -> Void)?
@@ -24,17 +34,19 @@ final class MainQueueSyncTransport: SyncTransport, @unchecked Sendable {
 
     init(inner: WatchConnectivityTransport) {
         self.inner = inner
-        inner.onReceiveEvent = { [weak self] event in
-            DispatchQueue.main.async { self?.onReceiveEvent?(event) }
+        box.target = self
+        let box = self.box
+        inner.onReceiveEvent = { event in
+            DispatchQueue.main.async { box.target?.onReceiveEvent?(event) }
         }
-        inner.onReceiveAck = { [weak self] ack in
-            DispatchQueue.main.async { self?.onReceiveAck?(ack) }
+        inner.onReceiveAck = { ack in
+            DispatchQueue.main.async { box.target?.onReceiveAck?(ack) }
         }
-        inner.onActivated = { [weak self] in
-            DispatchQueue.main.async { self?.onActivated?() }
+        inner.onActivated = {
+            DispatchQueue.main.async { box.target?.onActivated?() }
         }
-        inner.onAckPublishFailed = { [weak self] ack in
-            DispatchQueue.main.async { self?.onAckPublishFailed?(ack) }
+        inner.onAckPublishFailed = { ack in
+            DispatchQueue.main.async { box.target?.onAckPublishFailed?(ack) }
         }
     }
 
