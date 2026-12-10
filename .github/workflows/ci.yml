@@ -52,3 +52,13 @@ jobs:
           -scheme FishCounterWatchWatchApp
           -destination 'generic/platform=watchOS'
           CODE_SIGNING_ALLOWED=NO
+      # W0 コンプリケーション（Widget Extension）も単体でビルド対象にする。
+      # Watch アプリのビルドでも埋め込み経由で一緒にビルドされるが、
+      # ターゲット単体の失敗を切り分けられるよう明示ビルドも置く。
+      - name: Build widget extension
+        run: >
+          xcodebuild build
+          -project FishCounterWatch/FishCounterWatch.xcodeproj
+          -target FishCounterWidget
+          -destination 'generic/platform=watchOS'
+          CODE_SIGNING_ALLOWED=NO

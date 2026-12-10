@@ -155,7 +155,13 @@ struct W2CounterView: View {
     ) -> some View {
         Button(action: action) {
             Text(label)
-                .font(.system(size: 13, weight: .bold))
+                // 4ボタン時（上限あり釣行）は幅が狭く、「リリース」が縦に
+                // 折り返す崩れがあった。意味・配置は変えず、1行固定＋
+                // 最小縮小＋ボタン数に応じた文字サイズで実寸でも破綻させない。
+                .font(.system(size: session.hasLimit ? 11.5 : 13, weight: .bold))
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .allowsTightening(true)
                 .foregroundStyle(text)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)

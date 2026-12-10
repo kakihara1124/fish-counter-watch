@@ -7,5 +7,12 @@
 	     FirstLaunchStore が主で、Watch 側は将来の利用に備えて同じ Capability を宣言する）。 -->
 	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
 	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+	<!-- App Group: W0 コンプリケーション（Widget Extension）と表示値
+	     スナップショットを共有する。Widget 側の entitlements と同じ値。
+	     実効化は開発者登録後の自動署名が前提（README 参照）。 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.kakihara1124.fishcounterwatch</string>
+	</array>
 </dict>
 </plist>

@@ -21,6 +21,10 @@ struct SettingsView: View {
     @State private var editingName = ""
     @State private var renameError: String?
     @State private var pendingDeleteSpeciesID: UUID?
+    @State private var confirmDeleteAll = false
+    @State private var deleteAllResultText: String?
+    @State private var exportFileURL: URL?
+    @State private var exportFileTitle = ""
 
     var body: some View {
         List {
@@ -352,11 +356,100 @@ struct SettingsView: View {
                     .foregroundStyle(PhonePalette.danger)
                     .phoneListRow()
             }
+
+            // 全データ書き出し（JSON。全プラン可）
+            Button("全データを書き出す（JSON）") {
+                if let data = model.exportJSONData() {
+                    exportFileURL = Self.writeExportFile(
+                        data: data, name: "fish-counter-export.json")
+                    exportFileTitle = "JSONを共有"
+                }
+            }
+            .foregroundStyle(PhonePalette.accent)
+            .phoneListRow()
+
+            // CSV 書き出し（Pro のみ。表示の出し分けに加え、実行側でも
+            // PhoneModel.exportCSVString が FeatureGate で守る）
+            if FeatureGate.canExportCSV(plan: model.entitlement.plan) {
+                Button("CSVで書き出す") {
+                    if let csv = model.exportCSVString() {
+                        exportFileURL = Self.writeExportFile(
+                            data: Data(csv.utf8), name: "fish-counter-export.csv")
+                        exportFileTitle = "CSVを共有"
+                    }
+                }
+                .foregroundStyle(PhonePalette.accent)
+                .phoneListRow()
+            } else {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                    Text("CSVで書き出す（プロで利用できます）")
+                        .font(.system(size: 14))
+                }
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
+            }
+
+            if let exportFileURL {
+                ShareLink(item: exportFileURL) {
+                    Text(exportFileTitle)
+                }
+                .foregroundStyle(PhonePalette.accent)
+                .phoneListRow()
+            }
+
+            // 全データ削除（ページ内2段階確認。ダイアログは使わない）
+            if confirmDeleteAll {
+                Text("釣行・ヒット・場所と、カスタム魚種を含む魚種マスタを全て削除します。Watch にも削除が同期されます。初回起動日とプラン（課金状態）は削除されません。この操作は取り消せません。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.danger)
+                    .phoneListRow()
+                Button("本当に全データを削除する") {
+                    if let result = model.deleteAllData() {
+                        deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。魚種は初期プリセットを再投入しました。"
+                    }
+                    confirmDeleteAll = false
+                    exportFileURL = nil
+                }
+                .fontWeight(.bold)
+                .foregroundStyle(PhonePalette.danger)
+                .phoneListRow()
+                Button("キャンセル") {
+                    confirmDeleteAll = false
+                }
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
+            } else {
+                Button("全データを削除") {
+                    confirmDeleteAll = true
+                    deleteAllResultText = nil
+                }
+                .foregroundStyle(PhonePalette.danger)
+                .phoneListRow()
+            }
+            if let deleteAllResultText {
+                Text(deleteAllResultText)
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            }
         } header: {
             Text("データ").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("データは端末内とiCloudに保存します。サーバーは使いません。")
+            Text("データは端末内とiCloudに保存します。サーバーは使いません。書き出しに GPS 座標は含まれません（場所は名前のみ）。")
                 .foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    /// 書き出しデータを共有用の一時ファイルへ書く。
+    private static func writeExportFile(data: Data, name: String) -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent(name)
+        do {
+            try data.write(to: url, options: .atomic)
+            return url
+        } catch {
+            return nil
         }
     }
 }

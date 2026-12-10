@@ -85,4 +85,49 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
         takeScreenshot(app, name: "ios-05-settings")
     }
+
+    /// 設定の「全データ削除」導線（ページ内2段階確認の2段目）を撮影する。
+    /// 実際の削除は実行しない（確認画面の表示まで）。
+    func test06SettingsDeleteAllConfirmScreenshot() {
+        let app = launchSeeded()
+        app.tabBars.buttons["設定"].tap()
+        XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
+        let deleteButton = app.buttons["全データを削除"]
+        for _ in 0..<8 where !deleteButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(deleteButton.waitForExistence(timeout: 10), "全データを削除ボタンが見つかりません")
+        deleteButton.tap()
+        XCTAssertTrue(
+            app.buttons["本当に全データを削除する"].waitForExistence(timeout: 10),
+            "2段階確認（本当に削除する）が表示されませんでした"
+        )
+        takeScreenshot(app, name: "ios-06-settings-delete-all-confirm")
+    }
+
+    /// 釣行詳細の共有レポートプレビューを撮影する。
+    func test07HistoryDetailShareScreenshot() {
+        let app = launchSeeded()
+        app.tabBars.buttons["履歴"].tap()
+        XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
+        let cell = app.cells.containing(
+            NSPredicate(format: "label CONTAINS %@", "東京湾")
+        ).firstMatch
+        if cell.waitForExistence(timeout: 10) {
+            cell.tap()
+        } else {
+            let button = app.buttons.containing(
+                NSPredicate(format: "label CONTAINS %@", "東京湾")
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "東京湾の釣行行が見つかりません")
+            button.tap()
+        }
+        XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
+        let shareHeader = app.staticTexts["釣果の共有"]
+        for _ in 0..<4 where !shareHeader.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(shareHeader.waitForExistence(timeout: 10), "釣果の共有セクションが見つかりません")
+        takeScreenshot(app, name: "ios-07-history-detail-share")
+    }
 }

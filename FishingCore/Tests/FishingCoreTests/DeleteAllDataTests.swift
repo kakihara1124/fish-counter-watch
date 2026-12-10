@@ -1,0 +1,138 @@
+import XCTest
+import SwiftData
+@testable import FishingCore
+
+/// 全データ削除（`TripRepository.deleteAllUserData`）のテスト。
+/// - 利用者データ（釣行・ヒット・場所・魚種）が全て論理削除されること
+/// - 削除スナップショットが全レコード分、同期層へ発火すること（Watch 伝播の前提）
+/// - 進行中釣行が残らないこと、再起動（新コンテキスト）後も整合すること
+/// - 初回起動日（FirstLaunchStore）は消えないこと
+final class DeleteAllDataTests: XCTestCase {
+
+    private var container: ModelContainer!
+    private var context: ModelContext!
+    private var repository: TripRepository!
+
+    override func setUpWithError() throws {
+        container = try makeInMemoryContainer()
+        context = ModelContext(container)
+        repository = TripRepository(context: context)
+    }
+
+    override func tearDown() {
+        container = nil
+        context = nil
+        repository = nil
+    }
+
+    private func seedData() throws -> (trip: Trip, species: Species, place: Place) {
+        let species = try repository.addSpecies(name: "サワラ")
+        let trip = try repository.startTrip(currentSpeciesID: species.id)
+        try repository.addHit(tripID: trip.id, speciesID: species.id,
+                              caughtAt: Date(timeIntervalSince1970: 1_000))
+        try repository.addHit(tripID: trip.id, speciesID: species.id,
+                              caughtAt: Date(timeIntervalSince1970: 1_100))
+        let place = try repository.createPlace(name: "横浜沖")
+        _ = try repository.assignPlace(placeID: place.id, toTrip: trip.id)
+        return (trip, species, place)
+    }
+
+    func testDeleteAllLogicallyDeletesEverythingAndReturnsCounts() throws {
+        _ = try seedData()
+        let result = try repository.deleteAllUserData()
+        XCTAssertEqual(result.tripCount, 1)
+        XCTAssertEqual(result.hitCount, 2)
+        XCTAssertEqual(result.placeCount, 1)
+        XCTAssertEqual(result.speciesCount, 1)
+
+        XCTAssertTrue(try repository.allTrips().isEmpty)
+        XCTAssertTrue(try repository.allValidHits().isEmpty)
+        XCTAssertTrue(try repository.places().isEmpty)
+        XCTAssertTrue(try repository.speciesCandidates().isEmpty)
+        // 物理削除はしていない（論理削除で残る）
+        XCTAssertEqual(try repository.allTrips(includeDeleted: true).count, 1)
+    }
+
+    func testDeleteAllClearsActiveTrip() throws {
+        _ = try seedData()
+        XCTAssertNotNil(try repository.activeTrip())
+        _ = try repository.deleteAllUserData()
+        XCTAssertNil(try repository.activeTrip())
+    }
+
+    func testDeleteAllEmitsDeletionSnapshotForEveryRecord() throws {
+        let seeded = try seedData()
+        var payloads: [SyncPayload] = []
+        repository.onRecordChange = { payloads.append($0) }
+
+        _ = try repository.deleteAllUserData()
+
+        var deletedTripIDs: [UUID] = []
+        var deletedHitCount = 0
+        var deletedPlaceIDs: [UUID] = []
+        var deletedSpeciesIDs: [UUID] = []
+        for payload in payloads {
+            switch payload {
+            case .trip(let dto) where dto.isLogicallyDeleted:
+                deletedTripIDs.append(dto.id)
+            case .hit(let dto) where dto.isLogicallyDeleted:
+                deletedHitCount += 1
+            case .place(let dto) where dto.isLogicallyDeleted:
+                deletedPlaceIDs.append(dto.id)
+            case .species(let dto) where dto.isLogicallyDeleted:
+                deletedSpeciesIDs.append(dto.id)
+            default:
+                XCTFail("削除以外のペイロードが発火した: \(payload)")
+            }
+        }
+        XCTAssertEqual(deletedTripIDs, [seeded.trip.id])
+        XCTAssertEqual(deletedHitCount, 2)
+        XCTAssertEqual(deletedPlaceIDs, [seeded.place.id])
+        XCTAssertEqual(deletedSpeciesIDs, [seeded.species.id])
+    }
+
+    func testDeleteAllPersistsAcrossNewContext() throws {
+        _ = try seedData()
+        _ = try repository.deleteAllUserData()
+        // アプリ再起動相当: 同じコンテナから新しいコンテキスト＋リポジトリを作る
+        let reopened = TripRepository(context: ModelContext(container))
+        XCTAssertNil(try reopened.activeTrip())
+        XCTAssertTrue(try reopened.allTrips().isEmpty)
+        XCTAssertTrue(try reopened.allValidHits().isEmpty)
+    }
+
+    func testDeleteAllIsIdempotentAndPresetsCanBeReseeded() throws {
+        _ = try seedData()
+        _ = try repository.deleteAllUserData()
+        let second = try repository.deleteAllUserData()
+        XCTAssertEqual(second.tripCount, 0)
+        XCTAssertEqual(second.hitCount, 0)
+        // 削除後に候補が空で詰まらないこと: プリセット再投入が効く
+        let seeded = try repository.seedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        XCTAssertFalse(seeded.isEmpty)
+        XCTAssertEqual(try repository.speciesCandidates().count, seeded.count)
+    }
+
+    func testDeleteAllDoesNotTouchFirstLaunchDate() throws {
+        // 初回起動日は別ストア（UserDefaults/KVS）管理で、リポジトリ削除の対象外。
+        // フェイクストアで「削除 API を呼んでも値が残る」ことを固定する。
+        let local = FakeDateStore()
+        let store = FirstLaunchStore(local: local, cloud: nil)
+        let firstLaunch = Date(timeIntervalSince1970: 500_000)
+        local.setDate(firstLaunch, forKey: FirstLaunchStore.key)
+
+        _ = try seedData()
+        _ = try repository.deleteAllUserData()
+
+        XCTAssertEqual(store.resolveFirstLaunchDate(now: Date()), firstLaunch)
+    }
+}
+
+/// テスト用の日付ストアフェイク。
+private final class FakeDateStore: KeyValueDateStoring {
+    private var values: [String: Date] = [:]
+    func date(forKey key: String) -> Date? { values[key] }
+    func setDate(_ date: Date?, forKey key: String) { values[key] = date }
+}

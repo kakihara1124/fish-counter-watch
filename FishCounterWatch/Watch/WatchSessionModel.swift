@@ -169,6 +169,8 @@ final class WatchSessionModel {
         if trip != nil {
             screen = .counter
         }
+        // 釣行中でない起動でも、直近釣行の表示値をコンプリケーションへ渡す。
+        ComplicationSnapshotWriter.refresh(repository: repository)
     }
 
     /// 夜間判定を再評価する（自動モードの時刻跨ぎ・復帰時に呼ぶ）。
@@ -243,6 +245,11 @@ final class WatchSessionModel {
     }
 
     private func reloadTripData() {
+        defer {
+            // W0 コンプリケーションの表示値スナップショットを最新化する
+            // （+1・Undo・リリース・切替・復元の全経路がここを通る）。
+            ComplicationSnapshotWriter.refresh(repository: repository)
+        }
         guard let trip else {
             hits = []
             currentSpeciesID = nil
@@ -538,6 +545,8 @@ final class WatchSessionModel {
         // 次回の W1 は、前回の釣行だけの編集を持ち越さず配信設定の初期値で開く。
         applyStartDefaults(force: true)
         screen = .start
+        // 終了後はコンプリケーションが「直近の釣行」表示へ切り替わる。
+        ComplicationSnapshotWriter.refresh(repository: repository)
     }
 
     // MARK: - 内部

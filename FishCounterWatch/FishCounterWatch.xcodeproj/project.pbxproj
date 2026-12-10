@@ -10,6 +10,9 @@
 		AA0000000000000000000050 /* FishingCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000061 /* FishingCore */; };
 		AA0000000000000000000051 /* FishingCore in Frameworks */ = {isa = PBXBuildFile; productRef = AA0000000000000000000062 /* FishingCore */; };
 		AA0000000000000000000052 /* FishCounterWatchWatchApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = AA0000000000000000000005 /* FishCounterWatchWatchApp.app */; settings = {ATTRIBUTES = (CodeSignOnCopy, RemoveHeadersOnCopy, ); }; };
+		CC0000000000000000000050 /* FishCounterWidget.swift in Sources */ = {isa = PBXBuildFile; fileRef = CC0000000000000000000010 /* FishCounterWidget.swift */; };
+		CC0000000000000000000051 /* FishingCore in Frameworks */ = {isa = PBXBuildFile; productRef = CC0000000000000000000061 /* FishingCore */; };
+		CC0000000000000000000052 /* FishCounterWidget.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = CC0000000000000000000005 /* FishCounterWidget.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -34,6 +37,13 @@
 			remoteGlobalIDString = AA0000000000000000000011;
 			remoteInfo = FishCounterWatchWatchApp;
 		};
+		CC0000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = CC0000000000000000000013;
+			remoteInfo = FishCounterWidget;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -48,6 +58,17 @@
 			name = "Embed Watch Content";
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CC0000000000000000000043 /* Embed App Extensions */ = {
+			isa = PBXCopyFilesBuildPhase;
+			buildActionMask = 2147483647;
+			dstPath = "";
+			dstSubfolderSpec = 13;
+			files = (
+				CC0000000000000000000052 /* FishCounterWidget.appex in Embed App Extensions */,
+			);
+			name = "Embed App Extensions";
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
@@ -55,6 +76,10 @@
 		AA0000000000000000000005 /* FishCounterWatchWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FishCounterWatchWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000004 /* FishCounterWatchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FishCounterWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FishCounterWatchWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000000000000000000005 /* FishCounterWidget.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = FishCounterWidget.appex; sourceTree = BUILT_PRODUCTS_DIR; };
+		CC0000000000000000000010 /* FishCounterWidget.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = FishCounterWidget.swift; sourceTree = "<group>"; };
+		CC0000000000000000000011 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		CC0000000000000000000012 /* FishCounterWidget.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = FishCounterWidget.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -126,6 +151,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CC0000000000000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC0000000000000000000051 /* FishingCore in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -137,8 +170,19 @@
 				AA0000000000000000000008 /* Shared */,
 				BB0000000000000000000006 /* UITests-iOS */,
 				BB0000000000000000000007 /* UITests-Watch */,
+				CC0000000000000000000006 /* Widget */,
 				AA0000000000000000000003 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		CC0000000000000000000006 /* Widget */ = {
+			isa = PBXGroup;
+			children = (
+				CC0000000000000000000010 /* FishCounterWidget.swift */,
+				CC0000000000000000000011 /* Info.plist */,
+				CC0000000000000000000012 /* FishCounterWidget.entitlements */,
+			);
+			path = Widget;
 			sourceTree = "<group>";
 		};
 		AA0000000000000000000003 /* Products */ = {
@@ -148,6 +192,7 @@
 				AA0000000000000000000005 /* FishCounterWatchWatchApp.app */,
 				BB0000000000000000000004 /* FishCounterWatchUITests.xctest */,
 				BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */,
+				CC0000000000000000000005 /* FishCounterWidget.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -188,10 +233,12 @@
 				AA0000000000000000000044 /* Sources */,
 				AA0000000000000000000045 /* Frameworks */,
 				AA0000000000000000000046 /* Resources */,
+				CC0000000000000000000043 /* Embed App Extensions */,
 			);
 			buildRules = (
 			);
 			dependencies = (
+				CC0000000000000000000070 /* PBXTargetDependency */,
 			);
 			fileSystemSynchronizedGroups = (
 				AA0000000000000000000007 /* Watch */,
@@ -247,6 +294,26 @@
 			productReference = BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
 		};
+		CC0000000000000000000013 /* FishCounterWidget */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = CC0000000000000000000021 /* Build configuration list for PBXNativeTarget "FishCounterWidget" */;
+			buildPhases = (
+				CC0000000000000000000040 /* Sources */,
+				CC0000000000000000000041 /* Frameworks */,
+				CC0000000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = FishCounterWidget;
+			packageProductDependencies = (
+				CC0000000000000000000061 /* FishingCore */,
+			);
+			productName = FishCounterWidget;
+			productReference = CC0000000000000000000005 /* FishCounterWidget.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -270,6 +337,9 @@
 					BB0000000000000000000011 = {
 						CreatedOnToolsVersion = 26.0;
 						TestTargetID = AA0000000000000000000011;
+					};
+					CC0000000000000000000013 = {
+						CreatedOnToolsVersion = 26.0;
 					};
 				};
 			};
@@ -295,6 +365,7 @@
 				AA0000000000000000000011 /* FishCounterWatchWatchApp */,
 				BB0000000000000000000010 /* FishCounterWatchUITests */,
 				BB0000000000000000000011 /* FishCounterWatchWatchUITests */,
+				CC0000000000000000000013 /* FishCounterWidget */,
 			);
 		};
 /* End PBXProject section */
@@ -322,6 +393,13 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		BB0000000000000000000046 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		CC0000000000000000000042 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -359,6 +437,14 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		CC0000000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				CC0000000000000000000050 /* FishCounterWidget.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -376,6 +462,11 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000011 /* FishCounterWatchWatchApp */;
 			targetProxy = BB0000000000000000000073 /* PBXContainerItemProxy */;
+		};
+		CC0000000000000000000070 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = CC0000000000000000000013 /* FishCounterWidget */;
+			targetProxy = CC0000000000000000000071 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -590,6 +681,56 @@
 			};
 			name = Release;
 		};
+		CC0000000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widget/FishCounterWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "釣果カウンター";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.watchkitapp.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		CC0000000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CODE_SIGN_ENTITLEMENTS = Widget/FishCounterWidget.entitlements;
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = NO;
+				INFOPLIST_FILE = Widget/Info.plist;
+				INFOPLIST_KEY_CFBundleDisplayName = "釣果カウンター";
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				MARKETING_VERSION = 0.1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.watchkitapp.widget;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -638,6 +779,15 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
+		CC0000000000000000000021 /* Build configuration list for PBXNativeTarget "FishCounterWidget" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				CC0000000000000000000032 /* Debug */,
+				CC0000000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 /* End XCConfigurationList section */
 
 /* Begin XCLocalSwiftPackageReference section */
@@ -654,6 +804,11 @@
 			productName = FishingCore;
 		};
 		AA0000000000000000000062 /* FishingCore */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = AA0000000000000000000060 /* XCLocalSwiftPackageReference "../FishingCore" */;
+			productName = FishingCore;
+		};
+		CC0000000000000000000061 /* FishingCore */ = {
 			isa = XCSwiftPackageProductDependency;
 			package = AA0000000000000000000060 /* XCLocalSwiftPackageReference "../FishingCore" */;
 			productName = FishingCore;

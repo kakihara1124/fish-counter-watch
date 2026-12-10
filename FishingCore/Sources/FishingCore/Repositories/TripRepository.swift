@@ -134,6 +134,65 @@ public final class TripRepository {
         return trip
     }
 
+    /// 全データ削除の結果（UI が件数表示に使う）。
+    public struct DeleteAllDataResult: Equatable, Sendable {
+        public var tripCount: Int
+        public var hitCount: Int
+        public var placeCount: Int
+        public var speciesCount: Int
+    }
+
+    /// 全データ削除（設定の「全データを削除」。要件の最終チェック決定）。
+    ///
+    /// 対象は利用者データの全て: Trip / Hit / Place / Species を論理削除し、
+    /// **各レコードの削除スナップショットを同期層へ発火する**（Watch へも
+    /// 既存の論理削除＋同期の仕組みで伝播し、Watch 側でも進行中釣行は
+    /// 復元されなくなる）。物理削除はしない（§2.1 の規約どおり）。
+    ///
+    /// 魚種マスタの判断: カスタム魚種だけでなくプリセット魚種も含め全て
+    /// 論理削除する（「全データ」の意味を優先）。プリセットは利用者データ
+    /// ではなく初期投入データなので、削除後に候補が空で詰まらないよう、
+    /// **アプリ層が削除直後にプリセットを再投入する**（本 API 自体は削除のみ）。
+    /// 再投入されるプリセットは新規 ID を持ち、過去 Hit は削除済みのため
+    /// 参照がぶら下がることはない。
+    ///
+    /// 消さないもの（課金・初回起動の保全）:
+    /// - 初回起動日（FirstLaunchStore / UserDefaults / iCloud KVS）には触れない
+    /// - StoreKit の購買状態・配信済み Entitlement には触れない
+    /// - 設定の表示系プリファレンス（UserDefaults）も本 API の対象外
+    ///   （データ削除と設定リセットは別の操作として分ける判断）
+    @discardableResult
+    public func deleteAllUserData() throws -> DeleteAllDataResult {
+        let now = Date()
+        let trips = try context.fetch(FetchDescriptor<Trip>())
+            .filter { !$0.isLogicallyDeleted }
+        let hits = try context.fetch(FetchDescriptor<Hit>())
+            .filter { !$0.isLogicallyDeleted }
+        let places = try context.fetch(FetchDescriptor<Place>())
+            .filter { !$0.isLogicallyDeleted }
+        let species = try context.fetch(FetchDescriptor<Species>())
+            .filter { !$0.isLogicallyDeleted }
+
+        for trip in trips { trip.isLogicallyDeleted = true; trip.updatedAt = now }
+        for hit in hits { hit.isLogicallyDeleted = true; hit.updatedAt = now }
+        for place in places { place.isLogicallyDeleted = true; place.updatedAt = now }
+        for item in species { item.isLogicallyDeleted = true; item.updatedAt = now }
+        try context.save()
+
+        // 削除の伝播はスナップショットの発火が前提。save 後に全件を発火する。
+        for trip in trips { emit(.trip(TripDTO(trip))) }
+        for hit in hits { emit(.hit(HitDTO(hit))) }
+        for place in places { emit(.place(PlaceDTO(place))) }
+        for item in species { emit(.species(SpeciesDTO(item))) }
+
+        return DeleteAllDataResult(
+            tripCount: trips.count,
+            hitCount: hits.count,
+            placeCount: places.count,
+            speciesCount: species.count
+        )
+    }
+
     /// 全釣行横断の有効な Hit 一覧（集計・分析・全データ書き出し用）。
     ///
     /// 論理削除済みの Hit に加え、**削除済み Trip に属する Hit と、

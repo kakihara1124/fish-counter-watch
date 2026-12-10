@@ -314,6 +314,72 @@ final class PhoneModel {
         reload()
     }
 
+    // MARK: - 書き出し（CSV は Pro のみ・JSON は全プラン。ゲートは実行側でも守る）
+
+    /// 全データ書き出し（JSON）。全プラン可。座標は FishingCore 側で
+    /// 型レベルで含めない設計（`DataExport` 参照）。
+    func exportJSONData() -> Data? {
+        let allTrips = (try? repository.allTrips()) ?? []
+        let validHits = (try? repository.allValidHits()) ?? []
+        // 削除済みでも Hit が参照する魚種・場所は、復元時に名前を引けるよう含める。
+        var speciesByID: [UUID: Species] = [:]
+        for species in candidates { speciesByID[species.id] = species }
+        var referencedSpecies = Set(validHits.map(\.speciesID))
+        for trip in allTrips {
+            if let current = trip.currentSpeciesID { referencedSpecies.insert(current) }
+        }
+        for id in referencedSpecies where speciesByID[id] == nil {
+            if let resolved = try? repository.speciesIncludingDeleted(id: id) {
+                speciesByID[id] = resolved
+            }
+        }
+        var placeByID: [UUID: Place] = [:]
+        for place in places { placeByID[place.id] = place }
+        for trip in allTrips {
+            if let placeID = trip.placeID, placeByID[placeID] == nil,
+               let resolved = try? repository.place(id: placeID) {
+                placeByID[placeID] = resolved
+            }
+        }
+        return try? DataExport.jsonData(
+            trips: allTrips,
+            hits: validHits,
+            species: Array(speciesByID.values),
+            places: Array(placeByID.values)
+        )
+    }
+
+    /// CSV 書き出し。**Pro のみ**。UI 表示だけでなく、ここでも
+    /// `FeatureGate` を確認してから生成する（見た目だけ隠す形にしない）。
+    func exportCSVString() -> String? {
+        guard FeatureGate.canExportCSV(plan: entitlement.plan) else { return nil }
+        return DataExport.csv(
+            trips: (try? repository.allTrips()) ?? [],
+            hits: (try? repository.allValidHits()) ?? [],
+            speciesName: { [speciesNames] id in speciesNames[id] },
+            placeName: { [placeNames] id in placeNames[id] }
+        )
+    }
+
+    // MARK: - 全データ削除
+
+    /// 全データ削除（設定の2段階確認の先で呼ばれる）。
+    ///
+    /// リポジトリの一括削除（論理削除＋削除スナップショットの同期発火）の後、
+    /// 魚種候補が空で詰まらないようプリセットを再投入する（プリセットは
+    /// 初期投入データであり利用者データではない、という判断。リポジトリ側の
+    /// doc も参照）。初回起動日・課金状態には一切触れない。
+    @discardableResult
+    func deleteAllData() -> TripRepository.DeleteAllDataResult? {
+        let result = try? repository.deleteAllUserData()
+        _ = try? repository.seedSpeciesPresets(
+            SpeciesPresets.japan,
+            regionPresetID: SpeciesPresets.japanRegionID
+        )
+        reload()
+        return result ?? nil
+    }
+
     // MARK: - 魚種マスタ
 
     func addSpecies(name: String) {

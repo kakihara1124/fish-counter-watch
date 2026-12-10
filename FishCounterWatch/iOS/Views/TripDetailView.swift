@@ -24,6 +24,7 @@ struct TripDetailView: View {
     @State private var pendingDeleteHitID: UUID?
     @State private var sizeEditHitID: UUID?
     @State private var confirmDeleteTrip = false
+    @State private var shareImage: UIImage?
 
     private enum PlaceMode: Hashable {
         case current
@@ -68,6 +69,7 @@ struct TripDetailView: View {
     private func detailList(_ trip: Trip) -> some View {
         List {
             summarySection(trip)
+            shareSection(trip)
             placeSection(trip)
             hitsSection(trip)
             memoSection(trip)
@@ -158,6 +160,47 @@ struct TripDetailView: View {
                 .foregroundStyle(PhonePalette.accent)
                 .phoneListRow()
             }
+        }
+    }
+
+    // MARK: - 釣果の共有（S5）
+
+    /// 共有レポートのプレビューと、画像化しての共有導線。
+    /// 載せる内容は FishingCore の `ShareReportData` が決める
+    /// （日付・場所名・総数・魚種別内訳のみ。座標・予測表現は入れない）。
+    private func shareSection(_ trip: Trip) -> some View {
+        let report = ShareReportData.make(
+            trip: trip,
+            hits: model.hits(for: trip.id),
+            speciesName: { model.name(for: $0) },
+            placeName: model.placeName(for: trip)
+        )
+        return Section {
+            ShareReportCard(report: report)
+                .phoneListRow()
+
+            Button("レポート画像を作成") {
+                let renderer = ImageRenderer(
+                    content: ShareReportCard(report: report).frame(width: 340)
+                )
+                renderer.scale = 3
+                shareImage = renderer.uiImage
+            }
+            .foregroundStyle(PhonePalette.accent)
+            .phoneListRow()
+
+            if let shareImage {
+                ShareLink(
+                    item: Image(uiImage: shareImage),
+                    preview: SharePreview("釣果レポート", image: Image(uiImage: shareImage))
+                ) {
+                    Text("レポート画像を共有")
+                }
+                .foregroundStyle(PhonePalette.accent)
+                .phoneListRow()
+            }
+        } header: {
+            Text("釣果の共有").foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -510,5 +553,70 @@ struct SizeEditView: View {
         guard let value = Double(input) else { return }
         model.setHitSize(hit.id, sizeCm: SizeConversion.cmValue(fromDisplay: value, unit: sizeUnit))
         dismiss()
+    }
+}
+
+/// 釣果共有レポートのカード（詳細画面のプレビュー＝そのまま画像化する元）。
+///
+/// 画像に入るのは `ShareReportData` の項目だけ: 日付、場所名（名前のみ）、
+/// 総数、魚種別内訳、キープ／リリース数。GPS 座標は含めない。
+struct ShareReportCard: View {
+    let report: ShareReportData
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(alignment: .firstTextBaseline) {
+                Text(report.dateText)
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PhonePalette.text)
+                Spacer()
+                if let placeName = report.placeName {
+                    Text(placeName)
+                        .font(.system(size: 12))
+                        .foregroundStyle(PhonePalette.textSub)
+                        .lineLimit(1)
+                }
+            }
+            HStack(alignment: .firstTextBaseline, spacing: 2) {
+                Text("\(report.totalCount)")
+                    .font(.system(size: 48, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(PhonePalette.text)
+                Text("匹")
+                    .font(.system(size: 14))
+                    .foregroundStyle(PhonePalette.textSub)
+                Spacer()
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text("キープ \(report.keptCount) 匹")
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.textSub)
+                    Text("リリース \(report.releasedCount) 匹")
+                        .font(.system(size: 12))
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.textSub)
+                }
+            }
+            if !report.breakdown.isEmpty {
+                Divider().overlay(PhonePalette.border)
+                ForEach(report.breakdown, id: \.name) { row in
+                    HStack {
+                        Text(row.name)
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.text)
+                        Spacer()
+                        Text("\(row.count) 匹")
+                            .font(.system(size: 13))
+                            .monospacedDigit()
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
+                }
+            }
+            Text("Fish Counter Watch")
+                .font(.system(size: 10))
+                .foregroundStyle(PhonePalette.textSub)
+        }
+        .padding(16)
+        .background(PhonePalette.surface, in: RoundedRectangle(cornerRadius: 12))
     }
 }

@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- App Group: Watch アプリと表示値スナップショットを共有する。
+	     実効化には開発者登録後の自動署名で、このグループがプロビジョニングに
+	     含まれることが必要（CI の署名なしビルドでは共有は成立しない）。 -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.com.kakihara1124.fishcounterwatch</string>
+	</array>
+</dict>
+</plist>
