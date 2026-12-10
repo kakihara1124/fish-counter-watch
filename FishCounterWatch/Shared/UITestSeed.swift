@@ -12,6 +12,8 @@ import FishingCore
 /// - `watchStart`: Watch 用。魚種プリセットのみ（W1 開始画面・基本フロー用）
 /// - `watchActive`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、現在魚種はサワラ）
 /// - `watchActiveNight`: `watchActive` ＋夜間モードを端末ローカル設定で ON にする
+/// - `watchLimit`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、キープ上限9匹）。
+///   あと1匹で上限到達するため、動画撮影で +1 を1回押すだけで W5 が撮れる
 /// - `phoneDemo`: iPhone 用。プリセット＋終了済み釣行4件＋進行中の釣行1件＋場所
 ///
 /// 冪等性: 投入前に既存の釣行を全て論理削除してから入れ直すため、
@@ -35,6 +37,8 @@ enum UITestSeed {
                 try seedWatchActive(repository: repository, night: false)
             case "watchActiveNight":
                 try seedWatchActive(repository: repository, night: true)
+            case "watchLimit":
+                try seedWatchActive(repository: repository, night: false, keepLimit: 9)
             case "phoneDemo":
                 try seedPhoneDemo(repository: repository)
             default:
@@ -83,7 +87,11 @@ enum UITestSeed {
         )
     }
 
-    private static func seedWatchActive(repository: TripRepository, night: Bool) throws {
+    private static func seedWatchActive(
+        repository: TripRepository,
+        night: Bool,
+        keepLimit: Int? = nil
+    ) throws {
         let species = try seedPresets(repository: repository)
         UserDefaults.standard.set(true, forKey: "watch.locationExplained")
         // 夜間モードは端末ローカル設定で決定的に切り替える（自動判定の時刻依存を排除）。
@@ -96,6 +104,7 @@ enum UITestSeed {
         let now = Date()
         let trip = try repository.startTrip(
             kind: .boat,
+            keepLimit: keepLimit,
             startedAt: now.addingTimeInterval(-2 * 3600),
             currentSpeciesID: sawara.id
         )
