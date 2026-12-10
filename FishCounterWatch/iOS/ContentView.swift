@@ -1,5 +1,4 @@
 import SwiftUI
-import UIKit
 
 /// iPhone 側のルート画面（4タブ：ホーム／履歴／分析／設定）。
 ///
@@ -18,59 +17,51 @@ import UIKit
 /// 不透明にする正攻法がことごとく効かない（`toolbarBackground`、
 /// `UITabBar.appearance()` プロキシ、バー実物への appearance 直接設定を
 /// 2026-12-10 のシミュレータ撮影で実測し、いずれも無効だった）。
-/// そのため「バーの背後にコンテンツを描かない」方式に切り替える:
-/// 各タブのコンテンツにバー帯域ぶんの下部パディングを入れ、バーの
-/// 背景にはアプリ背景色（PhonePalette.bg）だけが見えるようにする。
+/// そのため「バーの背後にコンテンツを描かない」方式にする:
+/// - バー帯域そのものは、タブコンテンツのセーフエリアとしてシステムが
+///   既に予約している（実測: 帯域＋下記パディング＝コンテンツ下端位置）
+/// - 問題はスクロールビューがそのセーフエリアへ描画をはみ出させることで、
+///   各タブのスタックに小さな下部パディングを入れてはみ出しを止める
+/// - 帯域の地色は、タブ内に置いた `PhonePalette.bg.ignoresSafeArea()` で
+///   塗る（ルートに置いてもタブホストの黒背景に覆われるため、タブ内で塗る）
 /// ガラス越しに見えるのは一様な濃紺のみとなり、透けは実質消える。
-/// パディング量はホームインジケータ分のセーフエリアにバーの実高を
-/// 加えた値で、`TabBarClearanceMeasurer` が実測して更新する
-/// （UITabBar 実物の frame はカプセルより大きく、帯域の実測には使えない）。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
     @State private var model: PhoneModel?
-    /// 浮動タブバーの上端までに必要な下部クリアランス（pt）。
-    /// 初期値は Face ID 機の概算（セーフエリア34＋バー実高78）で、
-    /// 表示後に `TabBarClearanceMeasurer` の実測値で更新される。
-    @State private var tabBarClearance: CGFloat = 112
+
+    /// スクロールビューのはみ出し描画を止めるための下部パディング。
+    /// バー帯域はシステムのセーフエリアが確保済みなので、余白は
+    /// わずかでよい（実測で帯域＋12pt＝カプセル上端の少し上に一致）。
+    private let tabBarClearance: CGFloat = 12
 
     var body: some View {
-        ZStack {
-            // バー帯域を含む画面全体の地色。バー背後に見えるのはこの色だけ。
-            PhonePalette.bg.ignoresSafeArea()
-
-            Group {
-                if let model {
-                    TabView {
-                        NavigationStack {
-                            HomeView()
-                        }
-                        .tabItem { Label("ホーム", systemImage: "house.fill") }
-                        .padding(.bottom, tabBarClearance)
-
-                        NavigationStack {
-                            HistoryView()
-                        }
-                        .tabItem { Label("履歴", systemImage: "list.bullet") }
-                        .padding(.bottom, tabBarClearance)
-
-                        NavigationStack {
-                            AnalysisView()
-                        }
-                        .tabItem { Label("分析", systemImage: "chart.bar.fill") }
-                        .padding(.bottom, tabBarClearance)
-
-                        NavigationStack {
-                            SettingsView()
-                        }
-                        .tabItem { Label("設定", systemImage: "gearshape.fill") }
-                        .padding(.bottom, tabBarClearance)
+        Group {
+            if let model {
+                TabView {
+                    tabRoot {
+                        HomeView()
                     }
-                    .environment(model)
-                    .tint(PhonePalette.action)
-                    .background(TabBarClearanceMeasurer(clearance: $tabBarClearance))
-                } else {
-                    ProgressView()
+                    .tabItem { Label("ホーム", systemImage: "house.fill") }
+
+                    tabRoot {
+                        HistoryView()
+                    }
+                    .tabItem { Label("履歴", systemImage: "list.bullet") }
+
+                    tabRoot {
+                        AnalysisView()
+                    }
+                    .tabItem { Label("分析", systemImage: "chart.bar.fill") }
+
+                    tabRoot {
+                        SettingsView()
+                    }
+                    .tabItem { Label("設定", systemImage: "gearshape.fill") }
                 }
+                .environment(model)
+                .tint(PhonePalette.action)
+            } else {
+                ProgressView()
             }
         }
         .preferredColorScheme(.dark)
@@ -80,41 +71,16 @@ struct ContentView: View {
             }
         }
     }
-}
 
-/// 下部クリアランスを実測して更新する計測ビュー。
-///
-/// クリアランス = 画面下端のセーフエリア（ホームインジケータ分）＋
-/// 浮動バー本体の実高（約78pt）。バー帯域は機種で変わるのは主に
-/// セーフエリア分なので、window の safeAreaInsets から組み立てる。
-/// TabView の `.background` に置いて使う。
-private struct TabBarClearanceMeasurer: UIViewRepresentable {
-    @Binding var clearance: CGFloat
-
-    /// 浮動バー本体（カプセル）の実高と上下マージンの概算。
-    private static let barHeight: CGFloat = 78
-
-    func makeUIView(context: Context) -> UIView {
-        let view = UIView(frame: .zero)
-        view.isUserInteractionEnabled = false
-        view.backgroundColor = .clear
-        return view
-    }
-
-    func updateUIView(_ uiView: UIView, context: Context) {
-        // window に載ってからでないとセーフエリアが確定しないため、
-        // 次のランループで計測する。
-        DispatchQueue.main.async {
-            measure(from: uiView)
-        }
-    }
-
-    private func measure(from view: UIView) {
-        guard let window = view.window else { return }
-        let needed = window.safeAreaInsets.bottom + Self.barHeight
-        let clamped = min(max(needed, 70), 140)
-        if abs(clamped - clearance) > 0.5 {
-            clearance = clamped
+    /// 各タブの土台。地色（セーフエリア込みで全面）＋スタック＋
+    /// バー帯域へのはみ出し防止パディング、をひとまとめにする。
+    private func tabRoot<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        ZStack {
+            PhonePalette.bg.ignoresSafeArea()
+            NavigationStack {
+                content()
+            }
+            .padding(.bottom, tabBarClearance)
         }
     }
 }
