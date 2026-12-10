@@ -1,0 +1,111 @@
+import XCTest
+
+/// Watch アプリの画面確認＋基本フロー用 UI テスト（screenshots ワークフロー専用）。
+///
+/// 起動引数 `-UITestSeed <mode>` で状態を作り分ける:
+/// - `watchStart`: 魚種だけ投入（W1 開始画面／基本フローの出発点）
+/// - `watchActive`: 進行中の釣行を投入（W2 に合計8匹で直接入る）
+/// - `watchActiveNight`: 進行中の釣行＋夜間モード ON
+///
+/// 基本フロー（開始→+1→魚種切替→終了）は test03 で通しで確認する。
+final class FishCounterWatchWatchUITests: XCTestCase {
+
+    override func setUpWithError() throws {
+        continueAfterFailure = false
+    }
+
+    private func launch(mode: String) -> XCUIApplication {
+        let app = XCUIApplication()
+        app.launchArguments += ["-UITestSeed", mode]
+        app.launch()
+        return app
+    }
+
+    private func takeScreenshot(_ app: XCUIApplication, name: String) {
+        let attachment = XCTAttachment(screenshot: app.screenshot())
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
+
+    /// W2 の +1 ボタン（ラベルに「合計 N 匹」を含む全面ボタン）。
+    private func plusOneButton(_ app: XCUIApplication, total: Int) -> XCUIElement {
+        app.buttons.containing(
+            NSPredicate(format: "label CONTAINS %@", "合計 \(total) 匹")
+        ).firstMatch
+    }
+
+    func test01W1StartScreenshot() {
+        let app = launch(mode: "watchStart")
+        XCTAssertTrue(
+            app.buttons["釣行スタート"].waitForExistence(timeout: 20),
+            "W1 の開始ボタンが表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-01-w1-start")
+    }
+
+    func test02W2CounterScreenshot() {
+        let app = launch(mode: "watchActive")
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).waitForExistence(timeout: 20),
+            "W2（合計8匹）が表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-02-w2-counter")
+    }
+
+    /// 基本フロー: 釣行開始 → +1 を3回 → 魚種切替（W3）→ +1 → 終了（W4）→ 確定。
+    func test03BasicFlow() {
+        let app = launch(mode: "watchStart")
+        let startButton = app.buttons["釣行スタート"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 20))
+        startButton.tap()
+
+        // W2 に入り、+1 を3回（サワラ 3匹 / 合計 3匹になる）。
+        let plus0 = plusOneButton(app, total: 0)
+        XCTAssertTrue(plus0.waitForExistence(timeout: 15), "W2 に遷移しませんでした")
+        plus0.tap()
+        XCTAssertTrue(plusOneButton(app, total: 1).waitForExistence(timeout: 10))
+        plusOneButton(app, total: 1).tap()
+        XCTAssertTrue(plusOneButton(app, total: 2).waitForExistence(timeout: 10))
+        plusOneButton(app, total: 2).tap()
+        XCTAssertTrue(plusOneButton(app, total: 3).waitForExistence(timeout: 10))
+
+        // 魚種切替（W3）を開いて撮影し、アジへ切り替える。
+        app.buttons["魚種"].tap()
+        XCTAssertTrue(
+            app.staticTexts["魚種を切替"].waitForExistence(timeout: 15),
+            "W3（魚種リスト）が表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-03-w3-species-list")
+        let aji = app.buttons.containing(
+            NSPredicate(format: "label BEGINSWITH %@", "アジ")
+        ).firstMatch
+        XCTAssertTrue(aji.waitForExistence(timeout: 10), "アジの行が見つかりません")
+        aji.tap()
+
+        // W2 に戻り、アジで +1（合計4匹）。
+        XCTAssertTrue(plusOneButton(app, total: 3).waitForExistence(timeout: 15))
+        plusOneButton(app, total: 3).tap()
+        XCTAssertTrue(plusOneButton(app, total: 4).waitForExistence(timeout: 10))
+
+        // 終了確認（W4）を開いて撮影し、確定して W1 に戻る。
+        app.buttons["終了"].tap()
+        let confirm = app.buttons["確定して終了"]
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "W4 が表示されませんでした")
+        takeScreenshot(app, name: "watch-04-w4-finish")
+        confirm.tap()
+        XCTAssertTrue(
+            app.buttons["釣行スタート"].waitForExistence(timeout: 15),
+            "終了後に W1 へ戻りませんでした"
+        )
+    }
+
+    func test04W2NightScreenshot() {
+        let app = launch(mode: "watchActiveNight")
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).waitForExistence(timeout: 20),
+            "W2（夜間・合計8匹）が表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-05-w2-night")
+    }
+}

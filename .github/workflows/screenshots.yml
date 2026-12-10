@@ -1,0 +1,140 @@
+name: Screenshots
+
+# 手動実行専用。iPhone / Apple Watch シミュレータで UI テストを走らせ、
+# 主要画面のスクリーンショットを artifact としてアップロードする。
+# 実機（TestFlight）前に、実際のアプリ画面を目で確認するためのもの。
+on:
+  workflow_dispatch:
+
+jobs:
+  screenshots:
+    runs-on: macos-15
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+
+      - name: Resolve simulators
+        id: sims
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, sys
+
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def version_of(runtime_key):
+              nums = re.findall(r"\d+", runtime_key)
+              return tuple(int(n) for n in nums[-2:]) if len(nums) >= 2 else (0,)
+
+          def pick(platform, name_ok):
+              candidates = []
+              for runtime, devices in data["devices"].items():
+                  if platform not in runtime:
+                      continue
+                  for d in devices:
+                      if name_ok(d["name"]):
+                          candidates.append((version_of(runtime), d["name"], d["udid"]))
+              candidates.sort(reverse=True)
+              return candidates[0] if candidates else None
+
+          iphone = pick("iOS", lambda n: n.startswith("iPhone"))
+          watch = pick("watchOS", lambda n: "Apple Watch" in n)
+          if not iphone or not watch:
+              print(f"iPhone={iphone} Watch={watch}")
+              sys.exit("必要なシミュレータ（iOS / watchOS）が見つかりません")
+          print(f"iPhone: {iphone[1]} ({iphone[2]})")
+          print(f"Watch:  {watch[1]} ({watch[2]})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"iphone_udid={iphone[2]}\n")
+              f.write(f"watch_udid={watch[2]}\n")
+          PYEOF
+
+      - name: Run iOS UI tests
+        id: ios_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatch \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone_udid }}" \
+            -resultBundlePath "$PWD/build/iOS.xcresult"
+
+      - name: Run watchOS UI tests
+        id: watch_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatchWatchApp \
+            -destination "platform=watchOS Simulator,id=${{ steps.sims.outputs.watch_udid }}" \
+            -resultBundlePath "$PWD/build/Watch.xcresult"
+
+      - name: Export screenshots from result bundles
+        if: always()
+        run: |
+          mkdir -p screenshots
+          for bundle in build/iOS.xcresult build/Watch.xcresult; do
+            [ -d "$bundle" ] || continue
+            out="build/export-$(basename "$bundle" .xcresult)"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" || continue
+            EXPORT_DIR="$out" SCREENSHOT_DIR="$PWD/screenshots" python3 - <<'PYEOF'
+          import json, os, re, shutil
+
+          export_dir = os.environ["EXPORT_DIR"]
+          target_dir = os.environ["SCREENSHOT_DIR"]
+          manifest_path = os.path.join(export_dir, "manifest.json")
+          if not os.path.exists(manifest_path):
+              print(f"manifest.json not found in {export_dir}")
+              raise SystemExit(0)
+          with open(manifest_path) as f:
+              manifest = json.load(f)
+          name_pattern = re.compile(r"^((?:ios|watch)-\d+-[a-z0-9-]+)")
+          used = set()
+          for entry in manifest:
+              for attachment in entry.get("attachments", []):
+                  exported = attachment.get("exportedFileName", "")
+                  suggested = attachment.get("suggestedHumanReadableName", exported)
+                  match = name_pattern.match(suggested)
+                  if match:
+                      base = match.group(1)
+                  else:
+                      base = re.sub(r"[^A-Za-z0-9._-]+", "_", suggested)
+                      base = os.path.splitext(base)[0]
+                  name = base + ".png"
+                  counter = 2
+                  while name in used:
+                      name = f"{base}-{counter}.png"
+                      counter += 1
+                  used.add(name)
+                  src = os.path.join(export_dir, exported)
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join(target_dir, name))
+                      print(f"{exported} -> {name}")
+          PYEOF
+          done
+          ls -la screenshots/
+
+      - name: Upload screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-screenshots
+          path: screenshots/
+          if-no-files-found: warn
+
+      - name: Report test outcomes
+        if: always()
+        run: |
+          echo "iOS UI tests: ${{ steps.ios_tests.outcome }}"
+          echo "watchOS UI tests: ${{ steps.watch_tests.outcome }}"
+          if [ "${{ steps.ios_tests.outcome }}" != "success" ] || [ "${{ steps.watch_tests.outcome }}" != "success" ]; then
+            echo "::warning::一部の UI テストが失敗しました（スクリーンショットは可能な範囲で回収済み）"
+          fi

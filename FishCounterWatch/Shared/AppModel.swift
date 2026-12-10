@@ -74,6 +74,11 @@ final class AppModel {
         setupSettingsDelivery()
 
         seedSpeciesIfNeeded()
+
+        #if DEBUG
+        // UI テスト専用のシード（起動引数があるときだけ動く。本番には含まれない）。
+        UITestSeed.applyIfNeeded(repository: repository)
+        #endif
     }
 
     /// アプリ設定の iPhone → Watch 配信の配線（フェーズA残作業・レビュー 中-1）。

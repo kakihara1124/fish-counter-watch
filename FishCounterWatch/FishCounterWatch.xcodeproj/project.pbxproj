@@ -20,6 +20,20 @@
 			remoteGlobalIDString = AA0000000000000000000011;
 			remoteInfo = FishCounterWatchWatchApp;
 		};
+		BB0000000000000000000071 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000010;
+			remoteInfo = FishCounterWatch;
+		};
+		BB0000000000000000000073 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = AA0000000000000000000001 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = AA0000000000000000000011;
+			remoteInfo = FishCounterWatchWatchApp;
+		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXCopyFilesBuildPhase section */
@@ -39,6 +53,8 @@
 /* Begin PBXFileReference section */
 		AA0000000000000000000004 /* FishCounterWatch.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FishCounterWatch.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		AA0000000000000000000005 /* FishCounterWatchWatchApp.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = FishCounterWatchWatchApp.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000004 /* FishCounterWatchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FishCounterWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = FishCounterWatchWatchUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -63,6 +79,20 @@
 			path = Shared;
 			sourceTree = "<group>";
 		};
+		BB0000000000000000000006 /* UITests-iOS */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {};
+			explicitFolders = ();
+			path = "UITests-iOS";
+			sourceTree = "<group>";
+		};
+		BB0000000000000000000007 /* UITests-Watch */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			explicitFileTypes = {};
+			explicitFolders = ();
+			path = "UITests-Watch";
+			sourceTree = "<group>";
+		};
 /* End PBXFileSystemSynchronizedRootGroup section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -82,6 +112,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB0000000000000000000041 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB0000000000000000000045 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
@@ -91,6 +135,8 @@
 				AA0000000000000000000006 /* iOS */,
 				AA0000000000000000000007 /* Watch */,
 				AA0000000000000000000008 /* Shared */,
+				BB0000000000000000000006 /* UITests-iOS */,
+				BB0000000000000000000007 /* UITests-Watch */,
 				AA0000000000000000000003 /* Products */,
 			);
 			sourceTree = "<group>";
@@ -100,6 +146,8 @@
 			children = (
 				AA0000000000000000000004 /* FishCounterWatch.app */,
 				AA0000000000000000000005 /* FishCounterWatchWatchApp.app */,
+				BB0000000000000000000004 /* FishCounterWatchUITests.xctest */,
+				BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -157,6 +205,48 @@
 			productReference = AA0000000000000000000005 /* FishCounterWatchWatchApp.app */;
 			productType = "com.apple.product-type.application";
 		};
+		BB0000000000000000000010 /* FishCounterWatchUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB0000000000000000000021 /* Build configuration list for PBXNativeTarget "FishCounterWatchUITests" */;
+			buildPhases = (
+				BB0000000000000000000040 /* Sources */,
+				BB0000000000000000000041 /* Frameworks */,
+				BB0000000000000000000042 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BB0000000000000000000070 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				BB0000000000000000000006 /* UITests-iOS */,
+			);
+			name = FishCounterWatchUITests;
+			productName = FishCounterWatchUITests;
+			productReference = BB0000000000000000000004 /* FishCounterWatchUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		BB0000000000000000000011 /* FishCounterWatchWatchUITests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = BB0000000000000000000022 /* Build configuration list for PBXNativeTarget "FishCounterWatchWatchUITests" */;
+			buildPhases = (
+				BB0000000000000000000044 /* Sources */,
+				BB0000000000000000000045 /* Frameworks */,
+				BB0000000000000000000046 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				BB0000000000000000000072 /* PBXTargetDependency */,
+			);
+			fileSystemSynchronizedGroups = (
+				BB0000000000000000000007 /* UITests-Watch */,
+			);
+			name = FishCounterWatchWatchUITests;
+			productName = FishCounterWatchWatchUITests;
+			productReference = BB0000000000000000000005 /* FishCounterWatchWatchUITests.xctest */;
+			productType = "com.apple.product-type.bundle.ui-testing";
+		};
 /* End PBXNativeTarget section */
 
 /* Begin PBXProject section */
@@ -172,6 +262,14 @@
 					};
 					AA0000000000000000000011 = {
 						CreatedOnToolsVersion = 26.0;
+					};
+					BB0000000000000000000010 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = AA0000000000000000000010;
+					};
+					BB0000000000000000000011 = {
+						CreatedOnToolsVersion = 26.0;
+						TestTargetID = AA0000000000000000000011;
 					};
 				};
 			};
@@ -195,6 +293,8 @@
 			targets = (
 				AA0000000000000000000010 /* FishCounterWatch */,
 				AA0000000000000000000011 /* FishCounterWatchWatchApp */,
+				BB0000000000000000000010 /* FishCounterWatchUITests */,
+				BB0000000000000000000011 /* FishCounterWatchWatchUITests */,
 			);
 		};
 /* End PBXProject section */
@@ -208,6 +308,20 @@
 			runOnlyForDeploymentPostprocessing = 0;
 		};
 		AA0000000000000000000046 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB0000000000000000000042 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB0000000000000000000046 /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
@@ -231,6 +345,20 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		BB0000000000000000000040 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		BB0000000000000000000044 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
@@ -238,6 +366,16 @@
 			isa = PBXTargetDependency;
 			target = AA0000000000000000000011 /* FishCounterWatchWatchApp */;
 			targetProxy = AA0000000000000000000071 /* PBXContainerItemProxy */;
+		};
+		BB0000000000000000000070 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000010 /* FishCounterWatch */;
+			targetProxy = BB0000000000000000000071 /* PBXContainerItemProxy */;
+		};
+		BB0000000000000000000072 /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			target = AA0000000000000000000011 /* FishCounterWatchWatchApp */;
+			targetProxy = BB0000000000000000000073 /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
 
@@ -368,6 +506,82 @@
 			};
 			name = Release;
 		};
+		BB0000000000000000000032 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FishCounterWatch;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000033 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.uitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_TARGET_NAME = FishCounterWatch;
+			};
+			name = Release;
+		};
+		BB0000000000000000000034 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.watchuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_TARGET_NAME = FishCounterWatchWatchApp;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Debug;
+		};
+		BB0000000000000000000035 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@loader_path/Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = com.kakihara1124.fishcounterwatch.watchuitests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = watchos;
+				SWIFT_VERSION = 6.0;
+				TARGETED_DEVICE_FAMILY = 4;
+				TEST_TARGET_NAME = FishCounterWatchWatchApp;
+				WATCHOS_DEPLOYMENT_TARGET = 26.0;
+			};
+			name = Release;
+		};
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
@@ -394,6 +608,24 @@
 			buildConfigurations = (
 				AA0000000000000000000034 /* Debug */,
 				AA0000000000000000000035 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BB0000000000000000000021 /* Build configuration list for PBXNativeTarget "FishCounterWatchUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB0000000000000000000032 /* Debug */,
+				BB0000000000000000000033 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		BB0000000000000000000022 /* Build configuration list for PBXNativeTarget "FishCounterWatchWatchUITests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				BB0000000000000000000034 /* Debug */,
+				BB0000000000000000000035 /* Release */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
