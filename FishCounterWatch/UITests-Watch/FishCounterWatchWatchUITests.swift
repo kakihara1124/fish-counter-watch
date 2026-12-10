@@ -35,22 +35,21 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         ).firstMatch
     }
 
-    /// W3 の魚種行を選ぶ。watchOS のカルーセルリストでは、行内ボタンの
-    /// タップがスクロール扱いになって action が発火しないことがあるため、
-    /// セルのタップ → 座標タップの順にフォールバックする。
+    /// W3 の魚種行を選ぶ。watchOS のカルーセルリストでは、表示直後のタップや
+    /// フォーカス移動で action が発火しないことがあるため、リストの落ち着きを
+    /// 待ってから、W2 への遷移を確認しつつ最大3回までタップを試す。
     private func tapSpeciesRow(_ app: XCUIApplication, name: String) {
-        let cell = app.cells.containing(
+        let button = app.buttons.containing(
             NSPredicate(format: "label BEGINSWITH %@", name)
         ).firstMatch
-        XCTAssertTrue(cell.waitForExistence(timeout: 10), "\(name) の行が見つかりません")
-        cell.tap()
-        if plusOneButton(app, total: 3).waitForExistence(timeout: 3) {
-            return
+        XCTAssertTrue(button.waitForExistence(timeout: 10), "\(name) の行が見つかりません")
+        Thread.sleep(forTimeInterval: 1.5)
+        for _ in 0..<3 {
+            button.tap()
+            if plusOneButton(app, total: 3).waitForExistence(timeout: 2) {
+                return
+            }
         }
-        let frame = cell.frame
-        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
-            .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
-            .tap()
     }
 
     func test01W1StartScreenshot() {
@@ -128,5 +127,28 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W2（夜間・合計8匹）が表示されませんでした"
         )
         takeScreenshot(app, name: "watch-05-w2-night")
+    }
+
+    /// W4（終了確認）の撮影と、終了確定→W1 復帰の確認。
+    /// 基本フロー（test03）とは別経路で W4 を押さえるためのテスト。
+    /// 終了ボタンは W2 の通常ボタンで、リスト行タップの影響を受けない。
+    func test05W4FinishScreenshot() {
+        let app = launch(mode: "watchActive")
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).waitForExistence(timeout: 20),
+            "W2（合計8匹）が表示されませんでした"
+        )
+        app.buttons["終了"].tap()
+        let confirm = app.buttons["確定して終了"]
+        if !confirm.waitForExistence(timeout: 3) {
+            app.buttons["終了"].tap()
+        }
+        XCTAssertTrue(confirm.waitForExistence(timeout: 15), "W4 が表示されませんでした")
+        takeScreenshot(app, name: "watch-04-w4-finish")
+        confirm.tap()
+        XCTAssertTrue(
+            app.buttons["釣行スタート"].waitForExistence(timeout: 15),
+            "終了後に W1 へ戻りませんでした"
+        )
     }
 }
