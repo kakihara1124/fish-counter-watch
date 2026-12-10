@@ -24,28 +24,33 @@ struct ContentView: View {
                         HomeView()
                     }
                     .tabItem { Label("ホーム", systemImage: "house.fill") }
+                    .tabBarOpaqueBackground()
 
                     NavigationStack {
                         HistoryView()
                     }
                     .tabItem { Label("履歴", systemImage: "list.bullet") }
+                    .tabBarOpaqueBackground()
 
                     NavigationStack {
                         AnalysisView()
                     }
                     .tabItem { Label("分析", systemImage: "chart.bar.fill") }
+                    .tabBarOpaqueBackground()
 
                     NavigationStack {
                         SettingsView()
                     }
                     .tabItem { Label("設定", systemImage: "gearshape.fill") }
+                    .tabBarOpaqueBackground()
                 }
                 .environment(model)
                 .tint(PhonePalette.action)
-                // タブバーの不透明化は App 起動時の UITabBarAppearance 設定で
-                // 行う（FishCounterWatchApp.configureTabBarAppearance）。
-                // SwiftUI の toolbarBackground では iOS 26 の浮動バーの
-                // 透けが解消しなかったための措置。
+                // タブバーの不透明化は各タブのコンテンツ側に付けた
+                // `tabBarOpaqueBackground()`（下記）が担う。TabView 自体への
+                // toolbarBackground は iOS 26 では無効（no-op）なため付けない。
+                // App 起動時の UITabBarAppearance 設定も併用している
+                // （FishCounterWatchApp.configureTabBarAppearance）。
             } else {
                 ProgressView()
             }

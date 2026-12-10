@@ -100,4 +100,17 @@ extension View {
             .listRowBackground(PhonePalette.surface)
             .listRowSeparatorTint(PhonePalette.border)
     }
+
+    /// タブバーをデザインのサーフェス色で不透明にする。
+    ///
+    /// iOS 26 の浮動タブバー（Liquid Glass）は既定で背後のコンテンツが
+    /// 透け、バーチャート等の色がアイコンの後ろに滲む（2026-12-10 実機ベース
+    /// 確認で発覚）。`toolbarBackground` を TabView 自体に付けても iOS 26 では
+    /// no-op になる既知の問題があるため、各タブのコンテンツ側に付ける。
+    func tabBarOpaqueBackground() -> some View {
+        self
+            .toolbarBackground(PhonePalette.surface, for: .tabBar)
+            .toolbarBackgroundVisibility(.visible, for: .tabBar)
+            .toolbarColorScheme(.dark, for: .tabBar)
+    }
 }
