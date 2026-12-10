@@ -72,24 +72,25 @@ struct WatchPalette {
         }
     }
 
-    /// +1 ボタンの放射グラデーション（中心→外周）。状態で色が変わる。
+    /// W2 全体の背景に敷く放射グラデーション（中心→外周）。状態で色が変わる。
+    /// 外周は画面背景と一致させ、画面端まで広げても境界が出ないようにする。
     /// 夜間は上限到達を除き赤系グラデーションに固定する（プロトタイプ準拠）。
     func plusOneGradient(status: KeepLimitStatus) -> [Color] {
         if isNight {
             switch status {
             case .reached:
-                return [Color(fcHex: 0x57150F), Color(fcHex: 0x200705)]
+                return [Color(fcHex: 0x57150F), Color(fcHex: 0x0D0202)]
             default:
-                return [Color(fcHex: 0x3D0A06), Color(fcHex: 0x120202)]
+                return [Color(fcHex: 0x3D0A06), Color(fcHex: 0x0D0202)]
             }
         }
         switch status {
         case .reached:
-            return [Color(fcHex: 0x57150F), Color(fcHex: 0x200705)]
+            return [Color(fcHex: 0x57150F), Color(fcHex: 0x000000)]
         case .approaching:
-            return [Color(fcHex: 0x4A3208), Color(fcHex: 0x1D1403)]
+            return [Color(fcHex: 0x4A3208), Color(fcHex: 0x000000)]
         default:
-            return [Color(fcHex: 0x123D21), Color(fcHex: 0x081A0E)]
+            return [Color(fcHex: 0x123D21), Color(fcHex: 0x000000)]
         }
     }
 }

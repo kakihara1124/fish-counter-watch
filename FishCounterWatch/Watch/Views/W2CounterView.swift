@@ -4,7 +4,8 @@ import SwiftUI
 ///
 /// - 主表示は「現在の魚種」の数（特大・96pt 級）。魚種ごとに 0 から数える
 /// - 総数は小さく補助表示する
-/// - +1 ボタンは画面のほぼ全面。色は上限の状態で変わる
+/// - +1 ボタンは画面のほぼ全面。ボタン自体に背景は持たせず、状態色は
+///   画面全体の背景として数字の背後から広げる
 ///   （通常=深緑／接近=琥珀／到達=赤）。見ないで押せることが最優先
 /// - リリースボタンはキープ上限 ON の釣行でのみ出す（決定事項B）
 /// - W5（上限アラート）はこの画面の上に重ねる
@@ -17,6 +18,16 @@ struct W2CounterView: View {
     var body: some View {
         let palette = session.palette
         ZStack {
+            // 状態色は +1 ボタンの矩形背景ではなく、W2 全体の背景として敷く。
+            // 外周色は画面背景と一致するため、パネルの境界や角は見えない。
+            RadialGradient(
+                colors: palette.plusOneGradient(status: session.limitStatus),
+                center: UnitPoint(x: 0.5, y: 0.42),
+                startRadius: 4,
+                endRadius: 260
+            )
+            .ignoresSafeArea()
+
             VStack(spacing: 0) {
                 // 魚種名＋上限の状態
                 HStack(alignment: .firstTextBaseline) {
@@ -53,14 +64,6 @@ struct W2CounterView: View {
                             .foregroundStyle(palette.textSub)
                     }
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    .background {
-                        RadialGradient(
-                            colors: palette.plusOneGradient(status: session.limitStatus),
-                            center: UnitPoint(x: 0.5, y: 0.38),
-                            startRadius: 4,
-                            endRadius: 190
-                        )
-                    }
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(PlusOneButtonStyle())
@@ -73,18 +76,21 @@ struct W2CounterView: View {
                     }
                 }
 
-                // 上限の進捗（キープ数基準。上限 ON の釣行のみ）
+                // 上限の進捗（キープ数基準。上限 ON の釣行のみ）。
+                // 画面端まで届く直線ではなく、左右に余白を持たせた丸いバーにする。
                 if session.hasLimit {
                     GeometryReader { proxy in
                         ZStack(alignment: .leading) {
-                            Rectangle()
+                            Capsule()
                                 .fill(palette.progressTrack)
-                            Rectangle()
+                            Capsule()
                                 .fill(palette.progressColor(status: session.limitStatus))
                                 .frame(width: proxy.size.width * session.limitProgress)
                         }
                     }
                     .frame(height: 5)
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 3)
                 }
 
                 // 下段ボタン（戻す／リリース／魚種／終了）
@@ -108,7 +114,6 @@ struct W2CounterView: View {
                 .padding(.vertical, 8)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(palette.background.ignoresSafeArea())
 
             // 節目・Undo の一瞬表示
             if let message = session.flashMessage {

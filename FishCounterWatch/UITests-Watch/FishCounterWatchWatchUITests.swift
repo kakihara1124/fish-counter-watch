@@ -162,6 +162,20 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         )
     }
 
+    /// 上限接近状態の W2。画面全体へ溶け込む背景と、丸い進捗バーを確認する。
+    func test07W2LimitApproachingScreenshot() {
+        let app = launch(mode: "watchLimit")
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).waitForExistence(timeout: 20),
+            "W2（上限接近・合計8匹）が表示されませんでした"
+        )
+        XCTAssertTrue(
+            app.staticTexts["キープ 8/9"].waitForExistence(timeout: 10),
+            "上限接近状態のキープ数が表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-07-w2-limit-approaching")
+    }
+
     /// iPhone 設定でキープ上限アラートを ON にした場合だけ出る W1 の上限行。
     func test06W1LimitEnabledScreenshot() {
         let app = launch(mode: "watchStartLimit")
