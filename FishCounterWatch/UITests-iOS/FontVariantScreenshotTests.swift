@@ -30,6 +30,11 @@ final class FontVariantScreenshotTests: XCTestCase {
         for shot in shots {
             let app = XCUIApplication()
             app.launchArguments += [
+                // 日本語字形（ヒラギノ角ゴ）で描画させるため、アプリの
+                // 言語・ロケールを日本語に固定する。英語環境のままだと
+                // 漢字が中国語フォント（PingFang 系）の字形で描画される。
+                "-AppleLanguages", "(ja)",
+                "-AppleLocale", "ja_JP",
                 "-UITestSeed", "phoneDemo",
                 "-FontVariant", "\(shot.variant)",
             ]

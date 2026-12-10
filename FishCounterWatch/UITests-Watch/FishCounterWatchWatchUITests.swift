@@ -16,7 +16,13 @@ final class FishCounterWatchWatchUITests: XCTestCase {
 
     private func launch(mode: String) -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-UITestSeed", mode]
+        app.launchArguments += [
+            // 日本語字形で描画させるため、アプリの言語・ロケールを
+            // 日本語に固定する（iOS 側の撮影と条件を揃える）。
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+            "-UITestSeed", mode,
+        ]
         app.launch()
         return app
     }

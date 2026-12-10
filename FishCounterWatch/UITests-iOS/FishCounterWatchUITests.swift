@@ -13,7 +13,14 @@ final class FishCounterWatchUITests: XCTestCase {
 
     private func launchSeeded() -> XCUIApplication {
         let app = XCUIApplication()
-        app.launchArguments += ["-UITestSeed", "phoneDemo"]
+        app.launchArguments += [
+            // 日本語字形（ヒラギノ角ゴ）で描画させるため、アプリの
+            // 言語・ロケールを日本語に固定する。英語環境のままだと
+            // 漢字が中国語フォント（PingFang 系）の字形で描画される。
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+            "-UITestSeed", "phoneDemo",
+        ]
         app.launch()
         XCTAssertTrue(
             app.tabBars.firstMatch.waitForExistence(timeout: 20),
