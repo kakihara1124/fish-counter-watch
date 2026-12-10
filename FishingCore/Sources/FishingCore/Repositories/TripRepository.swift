@@ -563,6 +563,46 @@ public final class TripRepository {
         return created
     }
 
+    /// 全データ削除後のプリセット再投入専用（通常の初期投入は `seedSpeciesPresets`）。
+    ///
+    /// `seedSpeciesPresets` は「ユーザーが消した魚種を復活させない」ため
+    /// 論理削除済みの同名魚種を再投入しない設計だが、全データ削除では
+    /// 削除自体がユーザーの明示操作であり、削除後に候補が空で詰まるのを
+    /// 防ぐ必要がある。そこで本メソッドは、同名の論理削除済みプリセット
+    /// 魚種を**復活**（isLogicallyDeleted = false）させ、存在しないものは
+    /// 新規作成する。復活・作成のどちらも同期スナップショットを発火する。
+    /// カスタム魚種は対象に含めない（プリセット項目にある名前だけを扱う）。
+    @discardableResult
+    public func reseedSpeciesPresets(
+        _ items: [SpeciesPresetItem],
+        regionPresetID: String
+    ) throws -> [Species] {
+        let all = try context.fetch(FetchDescriptor<Species>())
+        var revived: [Species] = []
+        var missing: [SpeciesPresetItem] = []
+        for item in items {
+            if let existing = all.first(where: { $0.name == item.name }) {
+                if existing.isLogicallyDeleted {
+                    existing.isLogicallyDeleted = false
+                    existing.updatedAt = Date()
+                    revived.append(existing)
+                }
+            } else {
+                missing.append(item)
+            }
+        }
+        let created = SpeciesPresets.makeSpecies(from: missing, regionPresetID: regionPresetID)
+        for species in created {
+            context.insert(species)
+        }
+        guard !revived.isEmpty || !created.isEmpty else { return [] }
+        try context.save()
+        for species in revived + created {
+            emit(.species(SpeciesDTO(species)))
+        }
+        return revived + created
+    }
+
     // MARK: - 場所（Place）
 
     /// 場所マスタの一覧（論理削除済みを除く）。

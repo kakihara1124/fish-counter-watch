@@ -372,7 +372,9 @@ final class PhoneModel {
     @discardableResult
     func deleteAllData() -> TripRepository.DeleteAllDataResult? {
         let result = try? repository.deleteAllUserData()
-        _ = try? repository.seedSpeciesPresets(
+        // 通常の seedSpeciesPresets は削除済みを復活させない設計のため、
+        // 全削除後の再投入には復活対応の reseed を使う。
+        _ = try? repository.reseedSpeciesPresets(
             SpeciesPresets.japan,
             regionPresetID: SpeciesPresets.japanRegionID
         )

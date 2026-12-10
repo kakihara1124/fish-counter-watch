@@ -599,7 +599,7 @@ struct ShareReportCard: View {
             }
             if !report.breakdown.isEmpty {
                 Divider().overlay(PhonePalette.border)
-                ForEach(report.breakdown, id: \.name) { row in
+                ForEach(Array(report.breakdown.enumerated()), id: \.offset) { _, row in
                     HStack {
                         Text(row.name)
                             .font(.system(size: 13))

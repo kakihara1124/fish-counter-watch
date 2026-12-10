@@ -115,6 +115,29 @@ final class DeleteAllDataTests: XCTestCase {
         XCTAssertEqual(try repository.speciesCandidates().count, seeded.count)
     }
 
+    func testReseedRevivesDeletedPresetsButNotCustomSpecies() throws {
+        let presets = try repository.seedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        let custom = try repository.addSpecies(name: "カスタム魚種")
+        _ = try repository.deleteAllUserData()
+        XCTAssertTrue(try repository.speciesCandidates().isEmpty)
+
+        let reseeded = try repository.reseedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        // プリセットは全種が候補に戻り、カスタム魚種は復活しない
+        XCTAssertEqual(try repository.speciesCandidates().count, presets.count)
+        XCTAssertEqual(Set(reseeded.map(\.id)), Set(presets.map(\.id)))
+        XCTAssertNil(try repository.speciesCandidates().first { $0.id == custom.id })
+        // 2回呼んでも重複しない
+        let again = try repository.reseedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        XCTAssertTrue(again.isEmpty)
+        XCTAssertEqual(try repository.speciesCandidates().count, presets.count)
+    }
+
     func testDeleteAllDoesNotTouchFirstLaunchDate() throws {
         // 初回起動日は別ストア（UserDefaults/KVS）管理で、リポジトリ削除の対象外。
         // フェイクストアで「削除 API を呼んでも値が残る」ことを固定する。

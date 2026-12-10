@@ -93,7 +93,7 @@ final class FishCounterWatchUITests: XCTestCase {
         app.tabBars.buttons["設定"].tap()
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
         let deleteButton = app.buttons["全データを削除"]
-        for _ in 0..<8 where !deleteButton.exists {
+        for _ in 0..<15 where !deleteButton.exists {
             app.swipeUp()
         }
         XCTAssertTrue(deleteButton.waitForExistence(timeout: 10), "全データを削除ボタンが見つかりません")
