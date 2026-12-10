@@ -158,9 +158,14 @@ struct W2CounterView: View {
                 // 4ボタン時（上限あり釣行）は幅が狭く、「リリース」が縦に
                 // 折り返す崩れがあった。意味・配置は変えず、1行固定＋
                 // 最小縮小＋ボタン数に応じた文字サイズで実寸でも破綻させない。
+                // 最小縮小率は4ボタン時のみ 0.6 まで許す（レビュー 中-2
+                // 対応: 41mm の静的概算では 0.7 直前まで縮む計算のため、
+                // 切り捨て側ではなく縮小側へ安全マージンを取る。3ボタン時は
+                // 従来どおり 0.7 で見た目を変えない。実測は CI 復旧後の
+                // screenshots で確認する）。
                 .font(.system(size: session.hasLimit ? 11.5 : 13, weight: .bold))
                 .lineLimit(1)
-                .minimumScaleFactor(0.7)
+                .minimumScaleFactor(session.hasLimit ? 0.6 : 0.7)
                 .allowsTightening(true)
                 .foregroundStyle(text)
                 .frame(maxWidth: .infinity)

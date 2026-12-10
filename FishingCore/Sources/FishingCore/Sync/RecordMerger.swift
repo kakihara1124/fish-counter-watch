@@ -11,6 +11,8 @@ public enum MergeOutcome: String, Sendable, Equatable {
     case ignoredStale
     /// 同じ updatedAt の再送であり、適用しなかった（冪等な重複受信）。
     case ignoredDuplicate
+    /// 全データ削除の世代により復活を抑止した（重大-2 対応）。
+    case suppressedByDeletionEpoch
 }
 
 /// 受信したスナップショットをローカルストアへ適用するマージ処理（技術設計書 §3.5）。
@@ -26,9 +28,15 @@ public enum MergeOutcome: String, Sendable, Equatable {
 ///   終了済み Trip が active に戻ることはない（Trip のスナップショットが別途必要）
 /// - **Species 改名・削除 vs 進行中釣行**: Species は独立レコードとしてそのまま適用する。
 ///   進行中 Trip への影響（表示名の解決）は読み取り側の責務
+/// - **全データ削除の世代（重大-2 対応で例外を追加）**: 全削除は通常の編集
+///   競合ではなくユーザーの明示的な消去操作であるため、LWW の例外として
+///   削除世代で復活を抑止する。規則の詳細は `DeletionEpoch.swift`
+///   （`DeletionGuard`）を参照。世代は本処理が `SyncStateStore` へ永続化し、
+///   以後の受信判定に使う
 ///
-/// 注意: 本処理はコンテキストへ変更を加えるだけで save はしない。
-/// 保存と ack 返信は呼び出し側（`SyncCoordinator`）の責務。
+/// 注意: 世代の記録を除き、本処理はコンテキストへ変更を加えるだけで
+/// save はしない。保存と ack 返信は呼び出し側（`SyncCoordinator`）の責務。
+/// （世代の保存は `SyncStateStore` が自身で save する。）
 public enum RecordMerger {
 
     @discardableResult
@@ -38,12 +46,37 @@ public enum RecordMerger {
         case .hit(let dto): return try applyHit(dto, in: context)
         case .species(let dto): return try applySpecies(dto, in: context)
         case .place(let dto): return try applyPlace(dto, in: context)
+        case .deletionEpoch(let dto): return try applyDeletionEpoch(dto, in: context)
         }
+    }
+
+    /// 削除世代の受信: 世代を台帳へ記録する（最大値のみ保持）。
+    /// 世代自体は業務レコードではないため、適用結果は常に .updated 扱いとし、
+    /// 呼び出し側の「リモート変更が適用された」通知を発火させる。
+    private static func applyDeletionEpoch(
+        _ dto: DeletionEpochDTO, in context: ModelContext
+    ) throws -> MergeOutcome {
+        try SyncStateStore(context: context).saveDeletionEpoch(dto.deletedAt)
+        return .updated
+    }
+
+    /// 現在の削除世代を台帳から読む（未記録なら nil）。
+    private static func currentEpoch(in context: ModelContext) -> Date? {
+        try? SyncStateStore(context: context).loadDeletionEpoch()
     }
 
     // MARK: - 型ごとの適用
 
     private static func applyTrip(_ dto: TripDTO, in context: ModelContext) throws -> MergeOutcome {
+        // 削除世代: 世代より前に始まった釣行の非削除スナップショットは、
+        // 削除後の継続操作による更新でも復活させない（重大-2）。
+        if DeletionGuard.suppressesTrip(
+            startedAt: dto.startedAt,
+            isLogicallyDeleted: dto.isLogicallyDeleted,
+            epoch: currentEpoch(in: context)
+        ) {
+            return .suppressedByDeletionEpoch
+        }
         guard let existing = try fetchTrip(id: dto.id, in: context) else {
             context.insert(dto.makeModel())
             return .inserted
@@ -60,6 +93,26 @@ public enum RecordMerger {
     }
 
     private static func applyHit(_ dto: HitDTO, in context: ModelContext) throws -> MergeOutcome {
+        if !dto.isLogicallyDeleted {
+            // 削除世代: 世代以前に作られたヒットは復活させない（重大-2）。
+            if DeletionGuard.suppressesHit(
+                createdAt: dto.createdAt,
+                isLogicallyDeleted: dto.isLogicallyDeleted,
+                epoch: currentEpoch(in: context)
+            ) {
+                return .suppressedByDeletionEpoch
+            }
+            // 親 Trip が受信側で論理削除済みなら、その釣行への後付け
+            // ヒット（削除後の継続操作で作られたものを含む）は受けない。
+            // リポジトリ層の `addHit` が tripDeleted を投げる規則と揃える。
+            // 親が未着の場合は孤児として一旦受けるが、読み取り側
+            // （allValidHits 等）が削除済み Trip の Hit を除外するため
+            // 表示・集計・書き出しには出ない。
+            if let parent = try fetchTrip(id: dto.tripID, in: context),
+               parent.isLogicallyDeleted {
+                return .suppressedByDeletionEpoch
+            }
+        }
         guard let existing = try fetchHit(id: dto.id, in: context) else {
             context.insert(dto.makeModel())
             return .inserted

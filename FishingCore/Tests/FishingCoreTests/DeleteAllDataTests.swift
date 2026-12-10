@@ -71,6 +71,7 @@ final class DeleteAllDataTests: XCTestCase {
         var deletedHitCount = 0
         var deletedPlaceIDs: [UUID] = []
         var deletedSpeciesIDs: [UUID] = []
+        var epochCount = 0
         for payload in payloads {
             switch payload {
             case .trip(let dto) where dto.isLogicallyDeleted:
@@ -81,6 +82,9 @@ final class DeleteAllDataTests: XCTestCase {
                 deletedPlaceIDs.append(dto.id)
             case .species(let dto) where dto.isLogicallyDeleted:
                 deletedSpeciesIDs.append(dto.id)
+            case .deletionEpoch:
+                // 削除世代の発火（重大-2 対応）は1回だけ許容する。
+                epochCount += 1
             default:
                 XCTFail("削除以外のペイロードが発火した: \(payload)")
             }
@@ -89,6 +93,31 @@ final class DeleteAllDataTests: XCTestCase {
         XCTAssertEqual(deletedHitCount, 2)
         XCTAssertEqual(deletedPlaceIDs, [seeded.place.id])
         XCTAssertEqual(deletedSpeciesIDs, [seeded.species.id])
+        XCTAssertEqual(epochCount, 1)
+    }
+
+    func testReseedPrefersPresetOriginOverSameNameCustomSpecies() throws {
+        // 同名のカスタム魚種（論理削除済み）が存在しても、reseed は
+        // プリセット由来の方を復活させる（レビュー 小-2）。
+        let presets = try repository.seedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        let presetSawara = try XCTUnwrap(presets.first { $0.name == "サワラ" })
+        // プリセット投入後に同名カスタムは作れない（名前一意性）ため、
+        // カスタム側を先に用意した状態を再現する: プリセットを削除し、
+        // 同名をカスタムとして追加し直してから全削除する。
+        _ = try repository.deleteSpecies(id: presetSawara.id)
+        let custom = try repository.addSpecies(name: "サワラ")
+        XCTAssertNil(custom.regionPresetID)
+        XCTAssertNotEqual(custom.id, presetSawara.id)
+
+        _ = try repository.deleteAllUserData()
+        let reseeded = try repository.reseedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        let revivedSawara = try XCTUnwrap(reseeded.first { $0.name == "サワラ" })
+        XCTAssertEqual(revivedSawara.id, presetSawara.id)
+        XCTAssertEqual(revivedSawara.regionPresetID, SpeciesPresets.japanRegionID)
     }
 
     func testDeleteAllPersistsAcrossNewContext() throws {

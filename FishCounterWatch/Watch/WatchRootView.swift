@@ -28,8 +28,13 @@ struct WatchRootView: View {
         }
         .onChange(of: scenePhase) { _, phase in
             // 復帰時に夜間判定（自動モード）と配信設定を再評価する。
+            // あわせてセッション再読込＋スナップショット再書を行う
+            // （重大-1 対応: バックグラウンド中に届いた同期受信の
+            // 取りこぼし防止。フォアグラウンド中の受信はコーディネータの
+            // 適用完了通知が担う）。
             if phase == .active {
                 session?.refreshDeliveredSettings()
+                session?.handleRemoteChangeApplied()
             }
         }
     }

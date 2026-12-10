@@ -10,6 +10,9 @@ public enum SyncPayload: Codable, Sendable, Equatable {
     case hit(HitDTO)
     case species(SpeciesDTO)
     case place(PlaceDTO)
+    /// 全データ削除の世代通知（重大-2 対応。`DeletionEpoch.swift` 参照）。
+    /// レコードではなく「削除が起きた事実」そのものを運ぶ特殊なペイロード。
+    case deletionEpoch(DeletionEpochDTO)
 
     /// 対象レコードの ID。
     public var recordID: UUID {
@@ -18,6 +21,7 @@ public enum SyncPayload: Codable, Sendable, Equatable {
         case .hit(let dto): return dto.id
         case .species(let dto): return dto.id
         case .place(let dto): return dto.id
+        case .deletionEpoch: return DeletionEpochDTO.recordID
         }
     }
 
@@ -28,6 +32,7 @@ public enum SyncPayload: Codable, Sendable, Equatable {
         case .hit(let dto): return dto.updatedAt
         case .species(let dto): return dto.updatedAt
         case .place(let dto): return dto.updatedAt
+        case .deletionEpoch(let dto): return dto.deletedAt
         }
     }
 
@@ -38,6 +43,7 @@ public enum SyncPayload: Codable, Sendable, Equatable {
         case .hit(let dto): return dto.isLogicallyDeleted
         case .species(let dto): return dto.isLogicallyDeleted
         case .place(let dto): return dto.isLogicallyDeleted
+        case .deletionEpoch: return false
         }
     }
 }

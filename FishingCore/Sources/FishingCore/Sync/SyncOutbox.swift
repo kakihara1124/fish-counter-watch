@@ -70,6 +70,20 @@ public final class SyncOutbox {
         try? store?.removePendingEvents(recordIDs: Set(completed.keys))
     }
 
+    /// 全データ削除の世代を契機に、送っても相手側で世代抑止される
+    /// 保留イベントを掃除する（重大-2 対応。判定は `DeletionGuard`）。
+    /// 削除イベント・マスタ・世代イベントは残す（削除の収束に必要）。
+    public func purgeSupersededByDeletionEpoch(_ epoch: Date) {
+        let doomed = eventsByRecordID.filter { _, event in
+            DeletionGuard.suppressesPendingEvent(payload: event.payload, epoch: epoch)
+        }
+        guard !doomed.isEmpty else { return }
+        for recordID in doomed.keys {
+            eventsByRecordID.removeValue(forKey: recordID)
+        }
+        try? store?.removePendingEvents(recordIDs: Set(doomed.keys))
+    }
+
     /// 未 ack のイベント一覧（再送・状態表示用）。
     public var pendingEvents: [SyncEvent] {
         Array(eventsByRecordID.values)

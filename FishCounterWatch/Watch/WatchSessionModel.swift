@@ -158,6 +158,14 @@ final class WatchSessionModel {
     /// 起動時の初期化。候補の読み込みと、進行中 Trip の復元を行う。
     /// 釣行中なら起動直後に W2 を表示する（IA の遷移原則）。
     func bootstrap() {
+        // 同期受信の適用完了通知を購読する（重大-1 対応）。iPhone 側の
+        // 事後修正・全データ削除が届いたら、セッション再読込と
+        // スナップショット再書をここから行う。
+        appModel.syncCoordinator.onDidApplyRemoteChange = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.handleRemoteChangeApplied()
+            }
+        }
         reloadCandidates()
         restoreActiveTrip()
         refreshCumulativeCounts()
@@ -184,6 +192,78 @@ final class WatchSessionModel {
     func refreshDeliveredSettings() {
         applyStartDefaults()
         refreshNight()
+    }
+
+    /// 同期受信でストアが変わった後のセッション再構築（重大-1/-2 対応）。
+    ///
+    /// 同期コーディネータの適用完了通知と、フォアグラウンド復帰時の
+    /// 両方から呼ばれる（受信が復帰前に届いていた場合の取りこぼし防止）。
+    /// やること:
+    /// - 魚種候補と累計を読み直す
+    /// - 残留キー（削除済み魚種を指す `watch.lastSpeciesID`、削除済み
+    ///   釣行の `watch.tripPlan.*`）を掃除する
+    /// - 進行中釣行が（リモート削除・終了で）消えていたら W2 に留まらず
+    ///   開始画面へ戻す。逆に釣行が届いていればその状態へ合わせる
+    /// - コンプリケーションスナップショットを再書する
+    func handleRemoteChangeApplied() {
+        reloadCandidates()
+        cleanUpStaleWatchKeys()
+        refreshCumulativeCounts()
+        if let active = try? repository.activeTrip() {
+            if trip?.id != active.id {
+                tripPlan = storedTripPlan(for: active.id) ?? currentPlan
+            }
+            trip = active
+            reloadTripData()
+            if screen == .start || screen == .startSpecies {
+                screen = .counter
+            }
+        } else if trip != nil {
+            // 進行中だった釣行がリモートで消えた（全データ削除・削除同期）。
+            clearTripPlan(for: trip!.id)
+            trip = nil
+            hits = []
+            currentSpeciesID = nil
+            showLimitAlert = false
+            flashMessage = nil
+            selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
+            screen = .start
+            ComplicationSnapshotWriter.refresh(repository: repository)
+        } else {
+            // 釣行中でなくても、直近釣行の表示値が変わりうるため再書する。
+            ComplicationSnapshotWriter.refresh(repository: repository)
+        }
+        refreshNight()
+    }
+
+    /// Watch ローカルに残る参照キーの掃除（重大-2 対応）。
+    ///
+    /// 論理削除された魚種を指す前回魚種と、存在しない／削除済み釣行の
+    /// プラン写しは、次回開始時の誤動作（候補にない魚種で開始する等）の
+    /// 元になるため、同期受信のたびに落とす。
+    private func cleanUpStaleWatchKeys() {
+        let defaults = UserDefaults.standard
+        if let id = lastUsedSpeciesID(),
+           let species = try? repository.speciesIncludingDeleted(id: id),
+           species?.isLogicallyDeleted == true {
+            defaults.removeObject(forKey: "watch.lastSpeciesID")
+            if selectedSpeciesID == id {
+                selectedSpeciesID = nil
+            }
+        }
+        let planPrefix = "watch.tripPlan."
+        for key in defaults.dictionaryRepresentation().keys
+        where key.hasPrefix(planPrefix) {
+            let idPart = String(key.dropFirst(planPrefix.count))
+            guard let tripID = UUID(uuidString: idPart) else {
+                defaults.removeObject(forKey: key)
+                continue
+            }
+            let stored = try? repository.trip(id: tripID)
+            if stored == nil || stored?.isLogicallyDeleted == true {
+                defaults.removeObject(forKey: key)
+            }
+        }
     }
 
     /// W1 の初期状態を解決する: 配信された設定を優先し、無ければ端末
@@ -399,6 +479,9 @@ final class WatchSessionModel {
             saveLastUsedKind(kind)
             rebuildNameCache()
             screen = .counter
+            // 開始直後からコンプリケーションを開始した釣行の値にする
+            // （重大-1 対応: 従来は最初の +1 まで前回釣行の値を出し続けた）。
+            ComplicationSnapshotWriter.refresh(repository: repository)
             captureStartLocation(for: newTrip.id)
         } catch {
             // 開始できない場合は W1 に留まる（現場では再タップが最速の復旧）。

@@ -12,14 +12,16 @@ import Foundation
 /// CSV の列定義（技術設計書 §8 未決事項7への実装側の決定。2026-12-10）:
 /// UTF-8、1ヒット1行。ゼロヒットの釣行も1行出す（釣行の存在と分母を失わないため）。
 /// 列: 釣行ID, 釣行日, 開始時刻, 終了時刻, 種別, 場所名, 魚種, ヒット時刻,
-///     サイズ(cm), キープ/リリース
+///     ヒット日時, サイズ(cm), キープ/リリース
 /// 時刻は釣行の timeZoneID 基準のローカル時刻（ISO 8601、日時分離）。
+/// ヒット日時は日跨ぎ釣行でもヒットの日付が失われないよう、ISO 8601 の
+/// 完全形式（yyyy-MM-dd'T'HH:mm:ss）で別列に持つ（レビュー 中-5。2026-12-10）。
 /// 座標列は設けない。
 public enum DataExport {
 
     // MARK: - CSV
 
-    public static let csvHeader = "釣行ID,釣行日,開始時刻,終了時刻,種別,場所名,魚種,ヒット時刻,サイズ(cm),キープ/リリース"
+    public static let csvHeader = "釣行ID,釣行日,開始時刻,終了時刻,種別,場所名,魚種,ヒット時刻,ヒット日時,サイズ(cm),キープ/リリース"
 
     /// CSV 文字列を生成する。実行側のプランゲートは `FeatureGate.canExportCSV`
     /// を呼び出し側（UI と書き出し実行の両方）で確認すること。本関数は生成のみ。
@@ -51,15 +53,19 @@ public enum DataExport {
             ]
             let tripHits = hitsByTrip[trip.id] ?? []
             if tripHits.isEmpty {
-                lines.append(csvRow(base + ["", "", "", ""]))
+                lines.append(csvRow(base + ["", "", "", "", ""]))
             } else {
                 for hit in tripHits {
                     let hitTime = Self.formatter("HH:mm:ss", timeZone: tz)
+                        .string(from: hit.caughtAt)
+                    // 日跨ぎでもヒットの日付が分かるよう完全形式も出す。
+                    let hitDateTime = Self.formatter("yyyy-MM-dd'T'HH:mm:ss", timeZone: tz)
                         .string(from: hit.caughtAt)
                     let size = hit.sizeCm.map { Self.formatSize($0) } ?? ""
                     lines.append(csvRow(base + [
                         speciesName(hit.speciesID) ?? "",
                         hitTime,
+                        hitDateTime,
                         size,
                         hit.isKept ? "キープ" : "リリース",
                     ]))
@@ -70,15 +76,25 @@ public enum DataExport {
     }
 
     /// RFC 4180 のエスケープ: カンマ・引用符・改行を含む値は引用符で囲み、
-    /// 内部の引用符は二重化する。
+    /// 内部の引用符は二重化する。あわせて表計算ソフトの数式インジェクション
+    /// 対策として、`=` / `+` / `-` / `@` で始まるセルは `'` を前置して
+    /// 数式として解釈されない形にする（レビュー 中-5。場所名・魚種名など
+    /// ユーザー入力がそのままセルになるため）。
     static func csvRow(_ fields: [String]) -> String {
-        fields.map { field in
+        fields.map { rawField in
+            let field = sanitizeFormulaLeading(rawField)
             if field.contains(",") || field.contains("\"")
                 || field.contains("\n") || field.contains("\r") {
                 return "\"" + field.replacingOccurrences(of: "\"", with: "\"\"") + "\""
             }
             return field
         }.joined(separator: ",")
+    }
+
+    /// 数式として解釈されうる先頭文字を持つセルの無害化。
+    static func sanitizeFormulaLeading(_ field: String) -> String {
+        guard let first = field.first, "=+-@".contains(first) else { return field }
+        return "'" + field
     }
 
     private static func formatSize(_ cm: Double) -> String {
@@ -106,8 +122,16 @@ public enum DataExport {
         public var places: [PlaceRecord]
     }
 
+    /// Trip の書き出しレコード。**座標（latitude/longitude）を除く全項目**を
+    /// 含む（重大-3 対応。2026-12-10）。座標はプライバシー方針により
+    /// 意図的に除外しており、型レベルでフィールド自体を持たない。
+    /// `tideSnapshot` は「後から遡れないデータ」のため欠落させない。
+    /// `createdAt` / `updatedAt` は復元時に LWW の基準時刻を保つために必要。
     public struct TripRecord: Codable, Equatable, Sendable {
         public var id: UUID
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var schemaVersion: Int
         public var startedAt: Date
         public var endedAt: Date?
         public var timeZoneID: String
@@ -117,10 +141,15 @@ public enum DataExport {
         public var currentSpeciesID: UUID?
         public var keepLimit: Int?
         public var memo: String
+        public var tideSnapshot: TideSnapshot?
     }
 
+    /// Hit の書き出しレコード。モデルの全項目を含む（座標は Hit に存在しない）。
     public struct HitRecord: Codable, Equatable, Sendable {
         public var id: UUID
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var schemaVersion: Int
         public var tripID: UUID
         public var speciesID: UUID
         public var caughtAt: Date
@@ -130,15 +159,27 @@ public enum DataExport {
         public var origin: HitOrigin
     }
 
+    /// Species の書き出しレコード。座標を除く全項目を含む。
+    /// `regionPresetID` はプリセット由来の判別を復元時に失わないために必要
+    /// （重大-3 対応）。
     public struct SpeciesRecord: Codable, Equatable, Sendable {
         public var id: UUID
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var schemaVersion: Int
         public var name: String
         public var sortOrder: Int
+        public var regionPresetID: String?
         public var isDeleted: Bool
     }
 
+    /// Place の書き出しレコード。**座標を除く全項目**を含む
+    /// （座標は TripRecord と同じく意図的に除外）。
     public struct PlaceRecord: Codable, Equatable, Sendable {
         public var id: UUID
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var schemaVersion: Int
         public var name: String
         public var isDeleted: Bool
     }
@@ -164,25 +205,35 @@ public enum DataExport {
             exportedAt: exportedAt,
             trips: validTrips.map {
                 TripRecord(
-                    id: $0.id, startedAt: $0.startedAt, endedAt: $0.endedAt,
+                    id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                    schemaVersion: $0.schemaVersion,
+                    startedAt: $0.startedAt, endedAt: $0.endedAt,
                     timeZoneID: $0.timeZoneID, state: $0.state, kind: $0.kind,
                     placeID: $0.placeID, currentSpeciesID: $0.currentSpeciesID,
-                    keepLimit: $0.keepLimit, memo: $0.memo
+                    keepLimit: $0.keepLimit, memo: $0.memo,
+                    tideSnapshot: $0.tideSnapshot
                 )
             },
             hits: validHits.map {
                 HitRecord(
-                    id: $0.id, tripID: $0.tripID, speciesID: $0.speciesID,
+                    id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                    schemaVersion: $0.schemaVersion,
+                    tripID: $0.tripID, speciesID: $0.speciesID,
                     caughtAt: $0.caughtAt, timeZoneID: $0.timeZoneID,
                     isKept: $0.isKept, sizeCm: $0.sizeCm, origin: $0.origin
                 )
             },
             species: species.map {
-                SpeciesRecord(id: $0.id, name: $0.name, sortOrder: $0.sortOrder,
+                SpeciesRecord(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                              schemaVersion: $0.schemaVersion,
+                              name: $0.name, sortOrder: $0.sortOrder,
+                              regionPresetID: $0.regionPresetID,
                               isDeleted: $0.isLogicallyDeleted)
             },
             places: places.map {
-                PlaceRecord(id: $0.id, name: $0.name, isDeleted: $0.isLogicallyDeleted)
+                PlaceRecord(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                            schemaVersion: $0.schemaVersion,
+                            name: $0.name, isDeleted: $0.isLogicallyDeleted)
             }
         )
         let encoder = JSONEncoder()

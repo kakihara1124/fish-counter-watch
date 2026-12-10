@@ -179,6 +179,12 @@ public final class TripRepository {
         for item in species { item.isLogicallyDeleted = true; item.updatedAt = now }
         try context.save()
 
+        // 削除世代を先に発火する（重大-2 対応）。世代を受けた相手は、
+        // 世代より前に始まった釣行・世代以前のヒットの非削除
+        // スナップショットを「削除後の継続操作」として抑止し、消した
+        // データが LWW で復活しない。設計は `DeletionEpoch.swift` 参照。
+        emit(.deletionEpoch(DeletionEpochDTO(deletedAt: now)))
+
         // 削除の伝播はスナップショットの発火が前提。save 後に全件を発火する。
         for trip in trips { emit(.trip(TripDTO(trip))) }
         for hit in hits { emit(.hit(HitDTO(hit))) }
@@ -581,7 +587,13 @@ public final class TripRepository {
         var revived: [Species] = []
         var missing: [SpeciesPresetItem] = []
         for item in items {
-            if let existing = all.first(where: { $0.name == item.name }) {
+            // 復活対象は「同名かつプリセット由来（regionPresetID 一致）」を
+            // 優先する（レビュー 小-2）。同名のカスタム魚種（論理削除済み）
+            // が先にヒットしてプリセットの代わりに復活するのを防ぐ。
+            let existing = all.first(where: {
+                $0.name == item.name && $0.regionPresetID == regionPresetID
+            }) ?? all.first(where: { $0.name == item.name })
+            if let existing {
                 if existing.isLogicallyDeleted {
                     existing.isLogicallyDeleted = false
                     existing.updatedAt = Date()

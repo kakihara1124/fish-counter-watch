@@ -157,6 +157,96 @@ final class DataExportTests: XCTestCase {
         XCTAssertFalse(document.hits.contains { $0.id == deleted.id })
     }
 
+    func testCSVSanitizesFormulaLeadingCells() {
+        // 数式として解釈されうる先頭文字は ' で無害化される（中-5）
+        XCTAssertEqual(DataExport.csvRow(["=1+1"]), "'=1+1")
+        XCTAssertEqual(DataExport.csvRow(["+SUM(A1:A2)"]), "'+SUM(A1:A2)")
+        XCTAssertEqual(DataExport.csvRow(["-2+3"]), "'-2+3")
+        XCTAssertEqual(DataExport.csvRow(["@場所"]), "'@場所")
+        // 通常の値は変えない
+        XCTAssertEqual(DataExport.csvRow(["サワラ"]), "サワラ")
+        XCTAssertEqual(DataExport.csvRow([""]), "")
+    }
+
+    func testCSVHitRowsCarryFullHitDateTimeAcrossMidnight() throws {
+        // 日跨ぎ釣行: ヒットの日付が釣行日とずれても失われない（中-5）
+        let sawara = try repository.addSpecies(name: "サワラ")
+        let trip = try repository.startTrip(
+            kind: .boat, timeZoneID: "Asia/Tokyo",
+            startedAt: Date(timeIntervalSince1970: 1_733_270_400), // 2024-12-03 09:00 JST
+            currentSpeciesID: sawara.id
+        )
+        try repository.addHit(
+            tripID: trip.id, speciesID: sawara.id,
+            caughtAt: Date(timeIntervalSince1970: 1_733_270_400 + 90_000) // 2024-12-04 10:00 JST
+        )
+        let csv = DataExport.csv(
+            trips: try repository.allTrips(),
+            hits: try repository.allValidHits(),
+            speciesName: { _ in "サワラ" },
+            placeName: { _ in nil }
+        )
+        XCTAssertTrue(csv.contains("2024-12-04T10:00:00"))
+    }
+
+    func testJSONIncludesTideSnapshotTimestampsAndSpeciesOrigin() throws {
+        // 重大-3: 潮汐スナップショット全体・createdAt/updatedAt・
+        // Species.regionPresetID が書き出しに含まれることを固定する。
+        let (trip, _, _) = try seedTrip()
+        let snapshot = TideSnapshot(
+            stationID: "TK",
+            highTide1: Date(timeIntervalSince1970: 1_733_260_000),
+            lowTide1: Date(timeIntervalSince1970: 1_733_282_000),
+            highTide2: Date(timeIntervalSince1970: 1_733_304_000),
+            lowTide2: nil,
+            moonAge: 2.1,
+            tideName: "中潮"
+        )
+        _ = try repository.updateTripTideSnapshot(tripID: trip.id, snapshot: snapshot)
+        let presetSpecies = try repository.seedSpeciesPresets(
+            SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
+        )
+        let allSpecies = try context.fetch(FetchDescriptor<Species>())
+        let data = try DataExport.jsonData(
+            trips: try repository.allTrips(),
+            hits: try repository.allValidHits(),
+            species: allSpecies,
+            places: []
+        )
+        let decoder = JSONDecoder()
+        decoder.dateDecodingStrategy = .iso8601
+        let document = try decoder.decode(DataExport.Document.self, from: data)
+
+        let exportedTrip = try XCTUnwrap(document.trips.first { $0.id == trip.id })
+        XCTAssertEqual(exportedTrip.tideSnapshot, snapshot)
+        XCTAssertEqual(exportedTrip.tideSnapshot?.stationID, "TK")
+        XCTAssertEqual(exportedTrip.tideSnapshot?.moonAge, 2.1)
+        XCTAssertEqual(exportedTrip.tideSnapshot?.tideName, "中潮")
+        let storedTrip = try XCTUnwrap(repository.trip(id: trip.id))
+        // JSON の日時は ISO 8601（秒精度）のため、時刻は1秒以内の一致で見る
+        XCTAssertEqual(exportedTrip.createdAt.timeIntervalSince1970,
+                       storedTrip.createdAt.timeIntervalSince1970, accuracy: 1.0)
+        XCTAssertEqual(exportedTrip.updatedAt.timeIntervalSince1970,
+                       storedTrip.updatedAt.timeIntervalSince1970, accuracy: 1.0)
+        XCTAssertEqual(exportedTrip.schemaVersion, storedTrip.schemaVersion)
+
+        let exportedHit = try XCTUnwrap(document.hits.first)
+        let storedHit = try XCTUnwrap(repository.hit(id: exportedHit.id))
+        XCTAssertEqual(exportedHit.createdAt.timeIntervalSince1970,
+                       storedHit.createdAt.timeIntervalSince1970, accuracy: 1.0)
+        XCTAssertEqual(exportedHit.updatedAt.timeIntervalSince1970,
+                       storedHit.updatedAt.timeIntervalSince1970, accuracy: 1.0)
+
+        // プリセット由来の判別が往復で失われない
+        let exportedPreset = try XCTUnwrap(
+            document.species.first { $0.id == presetSpecies[0].id })
+        XCTAssertEqual(exportedPreset.regionPresetID, SpeciesPresets.japanRegionID)
+        // 座標キーは引き続き存在しない
+        let text = String(decoding: data, as: UTF8.self)
+        XCTAssertFalse(text.contains("latitude"))
+        XCTAssertFalse(text.contains("longitude"))
+    }
+
     // MARK: - プランゲート
 
     func testCSVIsProOnlyGate() {

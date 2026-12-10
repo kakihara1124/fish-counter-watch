@@ -45,6 +45,13 @@ final class PhoneModel {
     init(appModel: AppModel) {
         self.appModel = appModel
         self.subscriptions = SubscriptionManager(appModel: appModel)
+        // 同期受信の適用完了通知で一覧を読み直す（重大-1 対応: Watch 側の
+        // 変更が届いたときに iPhone の表示も同じ通知経路で一致させる）。
+        appModel.syncCoordinator.onDidApplyRemoteChange = { [weak self] in
+            Task { @MainActor [weak self] in
+                self?.reload()
+            }
+        }
         subscriptions.start()
         reload()
     }
@@ -363,23 +370,33 @@ final class PhoneModel {
 
     // MARK: - 全データ削除
 
+    /// 全データ削除の結果（設定画面の完了表示が実結果に基づいて出すため、
+    /// 削除の成否と reseed の実件数を分けて返す。レビュー 中-4 対応）。
+    struct DeleteAllOutcome {
+        /// 削除結果。nil は削除自体が失敗したことを表す。
+        var result: TripRepository.DeleteAllDataResult?
+        /// 再投入できたプリセット魚種の件数（期待値はプリセット全件）。
+        var reseededCount: Int
+    }
+
     /// 全データ削除（設定の2段階確認の先で呼ばれる）。
     ///
     /// リポジトリの一括削除（論理削除＋削除スナップショットの同期発火）の後、
     /// 魚種候補が空で詰まらないようプリセットを再投入する（プリセットは
     /// 初期投入データであり利用者データではない、という判断。リポジトリ側の
     /// doc も参照）。初回起動日・課金状態には一切触れない。
+    /// 失敗を握り潰さず、結果は `DeleteAllOutcome` で呼び出し側へ返す。
     @discardableResult
-    func deleteAllData() -> TripRepository.DeleteAllDataResult? {
+    func deleteAllData() -> DeleteAllOutcome {
         let result = try? repository.deleteAllUserData()
         // 通常の seedSpeciesPresets は削除済みを復活させない設計のため、
         // 全削除後の再投入には復活対応の reseed を使う。
-        _ = try? repository.reseedSpeciesPresets(
+        let reseeded = (try? repository.reseedSpeciesPresets(
             SpeciesPresets.japan,
             regionPresetID: SpeciesPresets.japanRegionID
-        )
+        )) ?? []
         reload()
-        return result ?? nil
+        return DeleteAllOutcome(result: result, reseededCount: reseeded.count)
     }
 
     // MARK: - 魚種マスタ

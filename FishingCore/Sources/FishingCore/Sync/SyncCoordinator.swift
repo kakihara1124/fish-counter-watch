@@ -52,6 +52,16 @@ public final class SyncCoordinator {
     /// 未 ack イベントの保持（未同期の可視化・再送に使う）。永続化つき。
     public let outbox: SyncOutbox
 
+    /// リモート変更の適用が完了したときにアプリ層へ知らせる通知
+    /// （フェーズB-3レビュー 重大-1 対応）。
+    ///
+    /// 受信イベントをストアへ適用し save が成功した後に発火する
+    /// （実際に変化があった .inserted / .updated の場合のみ。stale・重複・
+    /// 世代抑止では発火しない）。アプリ層はこれを受けて表示状態の再読込と
+    /// 派生データ（Watch のコンプリケーションスナップショット等）の
+    /// 再構築を行う。未設定なら何も起きない（従来動作）。
+    public var onDidApplyRemoteChange: (() -> Void)?
+
     /// 受信側として適用済みの印（recordID → 適用済みの最新 updatedAt）。
     /// `start()` でストアから復元し、受信のたびにストアへも書く。
     private var appliedMarks: [UUID: Date] = [:]
@@ -129,6 +139,13 @@ public final class SyncCoordinator {
     // MARK: - 送信
 
     private func send(_ payload: SyncPayload) {
+        // 全データ削除を実行した端末自身も世代を台帳へ記録する（重大-2）。
+        // 自分が削除した世代より前のデータは、相手から戻ってきても
+        // 受信側の世代抑止で弾けるようにするため。
+        if case .deletionEpoch(let dto) = payload {
+            try? stateStore.saveDeletionEpoch(dto.deletedAt)
+            outbox.purgeSupersededByDeletionEpoch(dto.deletedAt)
+        }
         var event = SyncEvent(payload: payload, sourceDeviceID: deviceID)
         outbox.enqueue(event)
         // 保留集合は enqueue 後の状態で申告する（自レコードを含む）。
@@ -143,13 +160,25 @@ public final class SyncCoordinator {
         if let pending = event.pendingRecordIDs {
             peerPendingRecordIDs = Set(pending)
         }
+        let outcome: MergeOutcome
         do {
-            _ = try RecordMerger.apply(event.payload, in: repository.context)
+            outcome = try RecordMerger.apply(event.payload, in: repository.context)
             try repository.context.save()
         } catch {
             // 適用に失敗したイベントについては印を進めない。
             // 送信側では未 ack のまま残り、再送で回復する余地を残す。
             return
+        }
+        // 削除世代を受けたら、自側の保留イベントのうち世代で抑止される
+        // ものを掃除する（重大-2: 削除済み釣行の継続操作で作った未送信
+        // ヒット等を、再接続のたびに送り直さないため）。
+        if case .deletionEpoch(let dto) = event.payload {
+            outbox.purgeSupersededByDeletionEpoch(dto.deletedAt)
+        }
+        // 実際に変化があった場合のみ、アプリ層へ適用完了を通知する
+        // （重大-1: Watch セッション再読込・スナップショット再書の契機）。
+        if outcome == .inserted || outcome == .updated {
+            onDidApplyRemoteChange?()
         }
         // 印は「少なくともその版まで適用済み」を表す。
         // 既存の方が新しい（stale 受信）場合でも、その版は保持していることに

@@ -47,6 +47,25 @@ public final class SyncAppliedMark {
     }
 }
 
+/// 全データ削除の「削除世代」を永続化する内部レコード（重大-2 対応）。
+///
+/// 世代は端末ローカルの同期台帳であり、業務データではない。値は最大1行だけ
+/// 保持し、新しい削除が来たら前進させる（`SyncStateStore` 参照）。
+/// 設計判断の詳細は `DeletionEpoch.swift` の doc を参照。
+@Model
+public final class SyncDeletionEpochRecord {
+    /// 世代の識別子＝削除を実行した時刻。
+    public var deletedAt: Date = Date()
+    public var createdAt: Date = Date()
+    public var updatedAt: Date = Date()
+
+    public init(deletedAt: Date) {
+        self.deletedAt = deletedAt
+        self.createdAt = Date()
+        self.updatedAt = Date()
+    }
+}
+
 /// 同期状態（未 ack イベントと適用済みの印）の永続化ストア（レビュー 2-1 対応）。
 ///
 /// リポジトリと同じ `ModelContext` を共有する前提（スレッド契約もリポジトリと同一）。
@@ -121,6 +140,33 @@ public final class SyncStateStore {
             marks[row.recordID] = max(marks[row.recordID] ?? .distantPast, row.appliedUpdatedAt)
         }
         return marks
+    }
+
+    // MARK: - 削除世代（重大-2 対応）
+
+    /// 現在の削除世代（なければ nil）。受信適用のたびに読むため、
+    /// 呼び出しは `RecordMerger` / `SyncCoordinator` から行う。
+    public func loadDeletionEpoch() throws -> Date? {
+        try context.fetch(FetchDescriptor<SyncDeletionEpochRecord>())
+            .map(\.deletedAt)
+            .max()
+    }
+
+    /// 世代を記録する。既存より古い世代では進めない（世代は単調に前進する）。
+    public func saveDeletionEpoch(_ deletedAt: Date) throws {
+        let rows = try context.fetch(FetchDescriptor<SyncDeletionEpochRecord>())
+        if let existing = rows.first {
+            guard existing.deletedAt < deletedAt else { return }
+            existing.deletedAt = deletedAt
+            existing.updatedAt = Date()
+            // 万一複数行あっても1行に畳む。
+            for extra in rows.dropFirst() {
+                context.delete(extra)
+            }
+        } else {
+            context.insert(SyncDeletionEpochRecord(deletedAt: deletedAt))
+        }
+        try context.save()
     }
 
     /// 印を永続化する。既存の印より古い場合は進めない（印は max で単調に進む）。

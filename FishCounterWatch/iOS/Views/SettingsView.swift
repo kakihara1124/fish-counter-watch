@@ -401,13 +401,22 @@ struct SettingsView: View {
 
             // 全データ削除（ページ内2段階確認。ダイアログは使わない）
             if confirmDeleteAll {
-                Text("釣行・ヒット・場所と、カスタム魚種を含む魚種マスタを全て削除します。Watch にも削除が同期されます。初回起動日とプラン（課金状態）は削除されません。この操作は取り消せません。")
+                Text("釣行・ヒット・場所と、カスタム魚種を含む魚種マスタを全て削除します。Watch にも削除が同期されます。初回起動日とプラン（課金状態）は削除されません。この操作は取り消せません。Watchで釣行中の場合は、先にWatchで釣行を終了してください。")
                     .font(.system(size: 12))
                     .foregroundStyle(PhonePalette.danger)
                     .phoneListRow()
                 Button("本当に全データを削除する") {
-                    if let result = model.deleteAllData() {
-                        deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。魚種は初期プリセットを再投入しました。"
+                    // 完了表示は削除と reseed の実結果に基づく（中-4 対応:
+                    // 失敗を成功表示にしない）。
+                    let outcome = model.deleteAllData()
+                    if let result = outcome.result {
+                        if outcome.reseededCount >= SpeciesPresets.japan.count {
+                            deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。魚種は初期プリセットを再投入しました。"
+                        } else {
+                            deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。ただし魚種プリセットの再投入が完了しませんでした（\(outcome.reseededCount) 件のみ）。アプリを再起動して確認してください。"
+                        }
+                    } else {
+                        deleteAllResultText = "削除に失敗しました。もう一度お試しください。"
                     }
                     confirmDeleteAll = false
                     exportFileURL = nil
