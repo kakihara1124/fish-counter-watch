@@ -47,13 +47,20 @@ final class FishCounterWatchUITests: XCTestCase {
         app.tabBars.buttons["履歴"].tap()
         XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
         // 東京湾の釣行（3日前・船）の行を開く。
-        let rowPredicate = NSPredicate(format: "label CONTAINS %@", "東京湾")
-        let cell = app.cells.containing(rowPredicate).firstMatch
-        let target: XCUIElement = cell.waitForExistence(timeout: 10)
-            ? cell
-            : app.buttons.containing(rowPredicate).firstMatch
-        XCTAssertTrue(target.waitForExistence(timeout: 10), "東京湾の釣行行が見つかりません")
-        target.tap()
+        // ※ NSPredicate を変数に保持して使い回すと Swift 6 の並行性検査で
+        //   エラーになるため、各クエリの呼び出し位置で生成する。
+        let cell = app.cells.containing(
+            NSPredicate(format: "label CONTAINS %@", "東京湾")
+        ).firstMatch
+        if cell.waitForExistence(timeout: 10) {
+            cell.tap()
+        } else {
+            let button = app.buttons.containing(
+                NSPredicate(format: "label CONTAINS %@", "東京湾")
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "東京湾の釣行行が見つかりません")
+            button.tap()
+        }
         XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
         takeScreenshot(app, name: "ios-03-history-detail")
     }

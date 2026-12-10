@@ -103,11 +103,12 @@ jobs:
                   exported = attachment.get("exportedFileName", "")
                   suggested = attachment.get("suggestedHumanReadableName", exported)
                   match = name_pattern.match(suggested)
-                  if match:
-                      base = match.group(1)
-                  else:
-                      base = re.sub(r"[^A-Za-z0-9._-]+", "_", suggested)
-                      base = os.path.splitext(base)[0]
+                  if not match:
+                      # テスト側で名前を付けたスクリーンショットだけを回収する
+                      # （失敗時の階層ダンプ等の自動添付は除外）。
+                      print(f"skipped: {suggested}")
+                      continue
+                  base = match.group(1)
                   name = base + ".png"
                   counter = 2
                   while name in used:

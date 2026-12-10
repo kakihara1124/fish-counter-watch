@@ -75,17 +75,22 @@ enum UITestSeed {
         _ = try seedPresets(repository: repository)
         // 初回の位置情報説明シートで基本フローが止まらないよう、説明済みにする。
         UserDefaults.standard.set(true, forKey: "watch.locationExplained")
+        // 撮影条件を決定的にするため、昼パレットで固定する
+        // （自動判定のままだと実行環境の時刻・タイムゾーンで夜間表示になる）。
+        UserDefaults.standard.set(
+            NightModeSetting.off.rawValue,
+            forKey: NightMode.userDefaultsKey
+        )
     }
 
     private static func seedWatchActive(repository: TripRepository, night: Bool) throws {
         let species = try seedPresets(repository: repository)
         UserDefaults.standard.set(true, forKey: "watch.locationExplained")
-        if night {
-            UserDefaults.standard.set(
-                NightModeSetting.on.rawValue,
-                forKey: NightMode.userDefaultsKey
-            )
-        }
+        // 夜間モードは端末ローカル設定で決定的に切り替える（自動判定の時刻依存を排除）。
+        UserDefaults.standard.set(
+            (night ? NightModeSetting.on : NightModeSetting.off).rawValue,
+            forKey: NightMode.userDefaultsKey
+        )
         guard let sawara = species["サワラ"], let aji = species["アジ"] else { return }
 
         let now = Date()

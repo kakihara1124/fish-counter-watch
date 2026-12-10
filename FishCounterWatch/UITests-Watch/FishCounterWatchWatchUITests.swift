@@ -82,6 +82,11 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(aji.waitForExistence(timeout: 10), "アジの行が見つかりません")
         aji.tap()
+        // watchOS のカルーセルリストでは、行の初回タップがスクロール扱いに
+        // なることがある。W2 に戻らなければもう一度タップする。
+        if !plusOneButton(app, total: 3).waitForExistence(timeout: 3) {
+            aji.tap()
+        }
 
         // W2 に戻り、アジで +1（合計4匹）。
         XCTAssertTrue(plusOneButton(app, total: 3).waitForExistence(timeout: 15))
