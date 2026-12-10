@@ -89,13 +89,20 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         }
 
         // W2 に戻り、アジで +1（合計4匹）。
+        // 画面遷移直後はタップが取りこぼされることがあるため、増えなければ再タップする。
         XCTAssertTrue(plusOneButton(app, total: 3).waitForExistence(timeout: 15))
         plusOneButton(app, total: 3).tap()
+        if !plusOneButton(app, total: 4).waitForExistence(timeout: 3) {
+            plusOneButton(app, total: 3).tap()
+        }
         XCTAssertTrue(plusOneButton(app, total: 4).waitForExistence(timeout: 10))
 
         // 終了確認（W4）を開いて撮影し、確定して W1 に戻る。
         app.buttons["終了"].tap()
         let confirm = app.buttons["確定して終了"]
+        if !confirm.waitForExistence(timeout: 3) {
+            app.buttons["終了"].tap()
+        }
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "W4 が表示されませんでした")
         takeScreenshot(app, name: "watch-04-w4-finish")
         confirm.tap()

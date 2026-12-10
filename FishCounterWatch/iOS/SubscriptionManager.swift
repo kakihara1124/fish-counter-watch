@@ -127,7 +127,11 @@ final class SubscriptionManager {
             return
         }
         await refreshEntitlements()
-        if state.source != .purchase {
+        // 購入の有無は lastPurchased で判定する。max方式（2026-12-10）では
+        // 初月解放中にスタンダードを復元すると state.source が
+        // .introUnlock になるため、source で判定すると「見つからない」と
+        // 誤報してしまう。
+        if lastPurchased == nil {
             notice = "復元できる購入が見つかりませんでした。"
         }
     }

@@ -4,7 +4,8 @@ import XCTest
 /// 課金まわり（技術設計書 §5）の純ロジックのテスト。
 ///
 /// 対象:
-/// - `EntitlementService`: 有効プラン判定（購入 ＞ 初月解放 ＞ フリー）と
+/// - `EntitlementService`: 有効プラン判定（max方式: 解放期間中は
+///   max（購入プラン, プロ解放）、終了後は購入プラン or フリー）と
 ///   購入解決（失効除外・最上位選択）
 /// - `FirstLaunchStore`: 初回起動日の解決（ローカル＋ iCloud 控え、
 ///   再インストール抑止の「古い方を正とする」規則）
@@ -47,7 +48,7 @@ final class EntitlementTests: XCTestCase {
         XCTAssertNil(EntitlementService.introEndsAt(firstLaunchDate: nil))
     }
 
-    // MARK: - 有効プラン判定（優先順位）
+    // MARK: - 有効プラン判定（max方式。2026-12-10 決定変更）
 
     func testEvaluateFallsBackToFreeAfterIntro() {
         let state = EntitlementService.evaluate(
@@ -65,13 +66,46 @@ final class EntitlementTests: XCTestCase {
         XCTAssertNil(state.purchaseExpiresAt)
     }
 
-    func testEvaluatePrefersPurchaseOverIntro() {
-        // 購入済みが最優先（§5.3）。初月解放中にスタンダードを買うと
-        // 解放期間中でも購入プランが有効になる（仕様として固定）。
+    func testEvaluateGrantsProDuringIntroWithStandardPurchase() {
+        // max方式: 解放期間中にスタンダードを購入しても、解放が終わるまで
+        // プロが有効なまま（購入したのに機能が閉じる体験を避ける）。
+        // 由来は解放（introUnlock）だが、購入情報は保持される。
         let state = EntitlementService.evaluate(
             purchased: purchased(.standard, expiresInDays: 365),
             firstLaunchDate: t0, now: t0.addingTimeInterval(5 * day))
+        XCTAssertEqual(state.plan, .pro)
+        XCTAssertEqual(state.source, .introUnlock)
+        XCTAssertEqual(state.introEndsAt, t0.addingTimeInterval(30 * day))
+        XCTAssertEqual(state.purchaseExpiresAt, t0.addingTimeInterval(365 * day),
+                       "購入情報（次回更新日）は従来どおり保持される")
+    }
+
+    func testEvaluateStandardPurchaseAppliesAfterIntroEnds() {
+        // 解放が終わった後は、購入済みのスタンダードがそのまま効く。
+        let state = EntitlementService.evaluate(
+            purchased: purchased(.standard, expiresInDays: 365),
+            firstLaunchDate: t0, now: t0.addingTimeInterval(31 * day))
         XCTAssertEqual(state.plan, .standard)
+        XCTAssertEqual(state.source, .purchase)
+        XCTAssertEqual(state.purchaseExpiresAt, t0.addingTimeInterval(365 * day))
+    }
+
+    func testEvaluateStandardPurchaseAppliesExactlyAtIntroEnd() {
+        // 境界: 解放終了の瞬間（30日ちょうど）からは購入プランが効く。
+        let state = EntitlementService.evaluate(
+            purchased: purchased(.standard, expiresInDays: 365),
+            firstLaunchDate: t0, now: t0.addingTimeInterval(30 * day))
+        XCTAssertEqual(state.plan, .standard)
+        XCTAssertEqual(state.source, .purchase)
+    }
+
+    func testEvaluateProPurchaseDuringIntroIsPurchaseSourced() {
+        // 解放期間中のプロ購入は当然プロ。購入が恒久的な付与なので
+        // 由来は purchase（解放終了後も切れ目なくプロが続く）。
+        let state = EntitlementService.evaluate(
+            purchased: purchased(.pro, expiresInDays: 365),
+            firstLaunchDate: t0, now: t0.addingTimeInterval(5 * day))
+        XCTAssertEqual(state.plan, .pro)
         XCTAssertEqual(state.source, .purchase)
         XCTAssertEqual(state.purchaseExpiresAt, t0.addingTimeInterval(365 * day))
     }

@@ -151,29 +151,51 @@ public enum EntitlementService {
 
     /// 有効プランを判定する。
     ///
-    /// 優先順位は §5.3 の決定どおり: 購入済みサブスク ＞ 初月解放 ＞ フリー。
-    /// （初月解放中にスタンダードを購入すると、解放期間中でも購入プランが
-    /// 優先される。これは §5.3 の優先順位をそのまま実装したもので、
-    /// 仕様としてテストで固定する。）
+    /// 合成方式は **max方式**（2026-12-10 決定変更。技術設計書 §5.3）:
+    /// 初月解放の期間中は、有効プラン = max（購入プラン, プロ解放）とし、
+    /// 購入の有無にかかわらずプロが有効になる。解放が終わった後は
+    /// 購入プラン（なければフリー）がそのまま効く。
+    ///
+    /// 由来（source）の付け方:
+    /// - 解放期間中にプロを購入している場合は、購入が恒久的な付与なので
+    ///   `.purchase` とする（解放終了後もそのままプロが続く）
+    /// - 解放期間中にスタンダードを購入している場合は、有効プランの
+    ///   付与元は解放なので `.introUnlock` とする。ただし購入情報
+    ///   （`purchaseExpiresAt`）は保持し、解放終了と同時に購入プランが
+    ///   `.purchase` として効き始める
+    /// - 解放期間外は従来どおり、購入があれば `.purchase`、なければフリー
     public static func evaluate(
         purchased: PurchasedSubscription?,
         firstLaunchDate: Date?,
         now: Date
     ) -> EntitlementState {
-        if let purchased,
-           let plan = SubscriptionProductID.plan(for: purchased.productID) {
-            return EntitlementState(
-                plan: plan,
-                source: .purchase,
-                introEndsAt: introEndsAt(firstLaunchDate: firstLaunchDate),
-                purchaseExpiresAt: purchased.expirationDate
-            )
+        let introEnds = introEndsAt(firstLaunchDate: firstLaunchDate)
+        let purchasedPlan = purchased.flatMap {
+            SubscriptionProductID.plan(for: $0.productID)
         }
+
         if isIntroActive(firstLaunchDate: firstLaunchDate, now: now) {
+            if purchasedPlan == .pro {
+                return EntitlementState(
+                    plan: .pro,
+                    source: .purchase,
+                    introEndsAt: introEnds,
+                    purchaseExpiresAt: purchased?.expirationDate
+                )
+            }
             return EntitlementState(
                 plan: .pro,
                 source: .introUnlock,
-                introEndsAt: introEndsAt(firstLaunchDate: firstLaunchDate)
+                introEndsAt: introEnds,
+                purchaseExpiresAt: purchased?.expirationDate
+            )
+        }
+        if let purchased, let purchasedPlan {
+            return EntitlementState(
+                plan: purchasedPlan,
+                source: .purchase,
+                introEndsAt: introEnds,
+                purchaseExpiresAt: purchased.expirationDate
             )
         }
         return .free
