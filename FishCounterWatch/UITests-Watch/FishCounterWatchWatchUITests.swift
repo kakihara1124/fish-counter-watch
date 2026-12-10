@@ -35,6 +35,24 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         ).firstMatch
     }
 
+    /// W3 の魚種行を選ぶ。watchOS のカルーセルリストでは、行内ボタンの
+    /// タップがスクロール扱いになって action が発火しないことがあるため、
+    /// セルのタップ → 座標タップの順にフォールバックする。
+    private func tapSpeciesRow(_ app: XCUIApplication, name: String) {
+        let cell = app.cells.containing(
+            NSPredicate(format: "label BEGINSWITH %@", name)
+        ).firstMatch
+        XCTAssertTrue(cell.waitForExistence(timeout: 10), "\(name) の行が見つかりません")
+        cell.tap()
+        if plusOneButton(app, total: 3).waitForExistence(timeout: 3) {
+            return
+        }
+        let frame = cell.frame
+        app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0))
+            .withOffset(CGVector(dx: frame.midX, dy: frame.midY))
+            .tap()
+    }
+
     func test01W1StartScreenshot() {
         let app = launch(mode: "watchStart")
         XCTAssertTrue(
@@ -77,16 +95,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W3（魚種リスト）が表示されませんでした"
         )
         takeScreenshot(app, name: "watch-03-w3-species-list")
-        let aji = app.buttons.containing(
-            NSPredicate(format: "label BEGINSWITH %@", "アジ")
-        ).firstMatch
-        XCTAssertTrue(aji.waitForExistence(timeout: 10), "アジの行が見つかりません")
-        aji.tap()
-        // watchOS のカルーセルリストでは、行の初回タップがスクロール扱いに
-        // なることがある。W2 に戻らなければもう一度タップする。
-        if !plusOneButton(app, total: 3).waitForExistence(timeout: 3) {
-            aji.tap()
-        }
+        tapSpeciesRow(app, name: "アジ")
 
         // W2 に戻り、アジで +1（合計4匹）。
         // 画面遷移直後はタップが取りこぼされることがあるため、増えなければ再タップする。
