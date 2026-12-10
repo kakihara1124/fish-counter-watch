@@ -154,6 +154,7 @@ struct ManualTripFormView: View {
                     Stepper(value: $count, in: 0...999) {
                         HStack {
                             Text("匹数")
+                                .foregroundStyle(PhonePalette.text)
                             Spacer()
                             Text("\(count) 匹")
                                 .monospacedDigit()

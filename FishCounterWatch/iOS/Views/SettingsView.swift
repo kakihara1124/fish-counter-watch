@@ -155,6 +155,7 @@ struct SettingsView: View {
             Stepper(value: $limitDefaultValue, in: 1...999) {
                 HStack {
                     Text("上限の既定値")
+                        .foregroundStyle(PhonePalette.text)
                     Spacer()
                     Text("\(limitDefaultValue) 匹")
                         .monospacedDigit()

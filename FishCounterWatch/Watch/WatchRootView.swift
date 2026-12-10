@@ -16,6 +16,9 @@ struct WatchRootView: View {
                 ProgressView()
             }
         }
+        // watchOS は常時ダークだが、iPhone 側と揃えて明示しておく
+        // （システム描画の文字色が背景に同化する事故の再発防止）。
+        .preferredColorScheme(.dark)
         .task {
             if session == nil {
                 let model = WatchSessionModel(appModel: appModel)

@@ -473,6 +473,7 @@ struct SizeEditView: View {
                     }
                 } header: {
                     Text("サイズ（\(sizeUnit.symbol)）")
+                        .foregroundStyle(PhonePalette.textSub)
                 }
                 if hit.sizeCm != nil {
                     Section {

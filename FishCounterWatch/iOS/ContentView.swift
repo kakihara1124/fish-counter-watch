@@ -5,6 +5,13 @@ import SwiftUI
 /// 土台（`AppModel`）は App 構造体が保持し、ここでは iPhone 用の
 /// ViewModel（`PhoneModel`）を生成して各タブへ environment で渡す。
 /// 生成パターンは Watch 側 `WatchRootView` と揃える（.task で一度だけ作る）。
+///
+/// 外観はダーク固定（`preferredColorScheme(.dark)`）。背景は各画面が
+/// `PhonePalette.bg`（濃紺）を自前で塗る一方、ナビゲーションタイトルや
+/// フォーム部品などシステム描画の文字色はカラースキームに従うため、
+/// ライトのままだと「黒文字が濃紺に同化する」事故になる（2026-12-10 実機確認で発覚）。
+/// 画面全体のスキームをダークに強制することで、システム描画側も含めて
+/// 常に明色の文字になるよう根本対策する。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
     @State private var model: PhoneModel?
@@ -35,10 +42,17 @@ struct ContentView: View {
                 }
                 .environment(model)
                 .tint(PhonePalette.action)
+                // タブバーは不透明にする。iOS 26 の浮動タブバーは既定で
+                // 背後のコンテンツが透け、バーチャート等の色がアイコンの
+                // 後ろに滲む（2026-12-10 実機確認で発覚）。デザインの
+                // サーフェス色で塗りつぶして透けを無くす。
+                .toolbarBackground(PhonePalette.surface, for: .tabBar)
+                .toolbarBackgroundVisibility(.visible, for: .tabBar)
             } else {
                 ProgressView()
             }
         }
+        .preferredColorScheme(.dark)
         .task {
             if model == nil {
                 model = PhoneModel(appModel: appModel)
