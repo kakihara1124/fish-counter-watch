@@ -42,12 +42,10 @@ struct ContentView: View {
                 }
                 .environment(model)
                 .tint(PhonePalette.action)
-                // タブバーは不透明にする。iOS 26 の浮動タブバーは既定で
-                // 背後のコンテンツが透け、バーチャート等の色がアイコンの
-                // 後ろに滲む（2026-12-10 実機確認で発覚）。デザインの
-                // サーフェス色で塗りつぶして透けを無くす。
-                .toolbarBackground(PhonePalette.surface, for: .tabBar)
-                .toolbarBackgroundVisibility(.visible, for: .tabBar)
+                // タブバーの不透明化は App 起動時の UITabBarAppearance 設定で
+                // 行う（FishCounterWatchApp.configureTabBarAppearance）。
+                // SwiftUI の toolbarBackground では iOS 26 の浮動バーの
+                // 透けが解消しなかったための措置。
             } else {
                 ProgressView()
             }
