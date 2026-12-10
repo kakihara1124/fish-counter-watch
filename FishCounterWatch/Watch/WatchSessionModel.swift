@@ -56,6 +56,17 @@ final class WatchSessionModel {
     /// 魚種リストの並び順（配信があれば配信値、無ければ頻度順）。
     private(set) var sortMode: SpeciesSortMode = .frequency
 
+    /// プラン判定（iPhone から配信された最新結果）。未受信なら制限なし。
+    var currentPlan: SubscriptionPlan { DeliveredEntitlement.currentPlan }
+
+    /// 進行中の釣行に適用するプラン。開始時点のプランを写し取って保持する
+    /// （技術設計書 §3.3: 釣行中のプラン変更で進行中 Trip の操作を妨げない。
+    /// 制限の適用は次回釣行開始時から）。復元時は開始時に保存した写しを読む。
+    private(set) var tripPlan: SubscriptionPlan = .pro
+
+    /// 上限アラートがプランでロックされるか（スタンダード以上で使える）。
+    var isLimitLocked: Bool { !FeatureGate.canUseKeepLimit(plan: currentPlan) }
+
     // フィードバック表示
     /// W5 上限アラートを表示するか。
     private(set) var showLimitAlert = false
@@ -152,8 +163,9 @@ final class WatchSessionModel {
     }
 
     /// 夜間判定を再評価する（自動モードの時刻跨ぎ・復帰時に呼ぶ）。
+    /// 夜間モード自体がスタンダード以上の機能のため、プランでも門をかける。
     func refreshNight() {
-        isNight = NightMode.isNight()
+        isNight = FeatureGate.canUseNightMode(plan: currentPlan) && NightMode.isNight()
     }
 
     /// 配信された設定を W1 の初期値・並び順へ反映し直す（復帰時に呼ぶ）。
@@ -185,7 +197,22 @@ final class WatchSessionModel {
     private func restoreActiveTrip() {
         guard let active = try? repository.activeTrip() else { return }
         trip = active
+        // 適用プランは開始時の写しを優先し、無ければ現在の判定で代用する。
+        tripPlan = storedTripPlan(for: active.id) ?? currentPlan
         reloadTripData()
+    }
+
+    private func storedTripPlan(for tripID: UUID) -> SubscriptionPlan? {
+        UserDefaults.standard.string(forKey: "watch.tripPlan.\(tripID.uuidString)")
+            .flatMap(SubscriptionPlan.init(rawValue:))
+    }
+
+    private func saveTripPlan(_ plan: SubscriptionPlan, for tripID: UUID) {
+        UserDefaults.standard.set(plan.rawValue, forKey: "watch.tripPlan.\(tripID.uuidString)")
+    }
+
+    private func clearTripPlan(for tripID: UUID) {
+        UserDefaults.standard.removeObject(forKey: "watch.tripPlan.\(tripID.uuidString)")
     }
 
     private func reloadCandidates() {
@@ -260,7 +287,9 @@ final class WatchSessionModel {
 
     /// 上限ステッパー。OFF のまま触ったら自動で ON にする
     /// （プロトタイプで確定した挙動: OFF でもステッパーは効く）。
+    /// プランでロックされている間は操作を受け付けない。
     func stepLimit(_ delta: Int) {
+        guard !isLimitLocked else { return }
         if !limitEnabled {
             limitEnabled = true
         }
@@ -324,10 +353,13 @@ final class WatchSessionModel {
         do {
             let newTrip = try repository.startTrip(
                 kind: kind,
-                keepLimit: limitEnabled ? limitValue : nil,
+                keepLimit: (limitEnabled && !isLimitLocked) ? limitValue : nil,
                 currentSpeciesID: speciesID
             )
             trip = newTrip
+            // 適用プランを開始時点で固定する（釣行中の変更は次回から。§3.3）。
+            tripPlan = currentPlan
+            saveTripPlan(tripPlan, for: newTrip.id)
             hits = []
             currentSpeciesID = speciesID
             saveLastUsedSpecies(speciesID)
@@ -377,6 +409,23 @@ final class WatchSessionModel {
         default:
             break
         }
+    }
+
+    // MARK: - プラン制限（W3 の魚種ロック）
+
+    /// 釣行の本命魚種（開始魚種）。フリーの魚種制限の基準になる。
+    var favoriteSpeciesID: UUID? {
+        FeatureGate.favoriteSpeciesID(hits: hits, currentSpeciesID: currentSpeciesID)
+    }
+
+    /// その魚種がこの釣行ではプランでロックされるか。
+    ///
+    /// 判定は釣行開始時のプラン（`tripPlan`）で行う。フリーは本命1種のみ
+    /// 使える。2種目が釣れた場合の記録は iPhone 詳細での付け替えで扱う
+    /// （要件のフリー境界）ため、ここでは「選べない」だけを表現する。
+    func isSpeciesLocked(_ speciesID: UUID) -> Bool {
+        !FeatureGate.isSpeciesUsable(
+            plan: tripPlan, speciesID: speciesID, favoriteSpeciesID: favoriteSpeciesID)
     }
 
     // MARK: - W2: カウント操作
@@ -450,6 +499,7 @@ final class WatchSessionModel {
     func confirmFinish() {
         guard let trip else { return }
         _ = try? repository.finishTrip(tripID: trip.id)
+        clearTripPlan(for: trip.id)
         if let speciesID = currentSpeciesID {
             saveLastUsedSpecies(speciesID)
         }

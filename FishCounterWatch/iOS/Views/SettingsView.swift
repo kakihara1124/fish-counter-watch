@@ -6,7 +6,7 @@ import FishingCore
 /// - 魚種マスタ（追加・改名・削除。改名は全記録に反映、削除しても履歴表示は残る）
 /// - キープ上限アラートの既定値（既定は OFF）
 /// - サイズ単位 cm／inch、夜間モード（自動／ON／OFF）
-/// - プラン表示（フェーズAでは表示のみ）
+/// - プラン（現在のプラン表示・購入・復元・管理。判定は SubscriptionManager）
 struct SettingsView: View {
     @Environment(PhoneModel.self) private var model
 
@@ -206,23 +206,101 @@ struct SettingsView: View {
         )
     }
 
-    // MARK: - プラン（フェーズAは表示のみ）
+    // MARK: - プラン（購入・復元・管理）
 
     private var planSection: some View {
-        Section {
-            planRow("フリー", "¥0", "魚種1つまで／履歴30日まで／総数カウント")
-            planRow("スタンダード", "年¥500", "魚種無制限／履歴無制限／上限アラート／夜間モード")
-            planRow("プロ", "年¥1,500", "分析フルセット／潮汐・月齢／サイズ記録／CSV書き出し")
+        let subs = model.subscriptions
+        return Section {
+            // 現在のプラン
+            VStack(alignment: .leading, spacing: 3) {
+                HStack(spacing: 6) {
+                    Text("現在のプラン")
+                        .font(.system(size: 12))
+                        .foregroundStyle(PhonePalette.textSub)
+                    Spacer()
+                    Text(planName(subs.state.plan))
+                        .font(.system(size: 15, weight: .bold))
+                        .foregroundStyle(PhonePalette.text)
+                }
+                Text(planStatusText(subs))
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.textSub)
+            }
+            .phoneListRow()
+
+            // 初月解放の終了が近いときの案内（釣行中には出さない＝提示は設定画面のみ）
+            if let days = subs.introDaysRemaining, days <= 7 {
+                Text("プロ機能の無料期間はあと \(days) 日です。続ける場合は下のプランを選んでください。選ばなくても課金はされず、フリーに移行します。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.warn)
+                    .phoneListRow()
+            }
+
+            planProductRow(plan: .standard, name: "スタンダード", fallbackPrice: "年¥500",
+                           detail: "魚種無制限／履歴無制限／上限アラート／夜間モード")
+            planProductRow(plan: .pro, name: "プロ", fallbackPrice: "年¥1,500",
+                           detail: "分析フルセット／潮汐・月齢／サイズ記録／CSV書き出し")
+
+            Button("購入を復元") {
+                Task { await subs.restore() }
+            }
+            .foregroundStyle(PhonePalette.accent)
+            .phoneListRow()
+
+            Button("サブスクリプションを管理") {
+                Task { await subs.showManageSubscriptions() }
+            }
+            .foregroundStyle(PhonePalette.accent)
+            .phoneListRow()
+
+            if let notice = subs.notice {
+                Text(notice)
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            }
         } header: {
             Text("プラン").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("全員プロでスタートし、最初の1ヶ月は無料です。1ヶ月後にプランを選ぶまでは課金されません。購入機能は今後のフェーズで提供します。")
+            Text("全員プロでスタートし、最初の1ヶ月はプロ機能を無料で使えます（課金登録は不要です）。1ヶ月後にプランを選ぶまでは課金されません。購入したプランは期間終了の24時間前までに解約しない限り自動更新され、Apple IDに課金されます。解約・変更は「サブスクリプションを管理」からいつでもできます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
 
-    private func planRow(_ name: String, _ price: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 10) {
+    private func planName(_ plan: SubscriptionPlan) -> String {
+        switch plan {
+        case .free: return "フリー"
+        case .standard: return "スタンダード"
+        case .pro: return "プロ"
+        }
+    }
+
+    private func planStatusText(_ subs: SubscriptionManager) -> String {
+        switch subs.state.source {
+        case .introUnlock:
+            if let days = subs.introDaysRemaining {
+                return "初月解放中（無料）。あと \(days) 日で終了します"
+            }
+            return "初月解放中（無料）"
+        case .purchase:
+            if let expires = subs.state.purchaseExpiresAt {
+                let formatter = DateFormatter()
+                formatter.dateStyle = .medium
+                formatter.timeStyle = .none
+                return "購入中。次回更新は \(formatter.string(from: expires)) ごろです"
+            }
+            return "購入中"
+        case .none:
+            return "未購入です"
+        }
+    }
+
+    @ViewBuilder
+    private func planProductRow(plan: SubscriptionPlan, name: String, fallbackPrice: String, detail: String) -> some View {
+        let subs = model.subscriptions
+        let product = subs.product(for: plan)
+        let isCurrent = subs.state.source == .purchase && subs.state.plan == plan
+        HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
                     .font(.system(size: 14, weight: .semibold))
@@ -232,9 +310,22 @@ struct SettingsView: View {
                     .foregroundStyle(PhonePalette.textSub)
             }
             Spacer()
-            Text(price)
-                .font(.system(size: 13, weight: .semibold))
-                .foregroundStyle(PhonePalette.text)
+            VStack(alignment: .trailing, spacing: 4) {
+                Text(product?.displayPrice ?? fallbackPrice)
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PhonePalette.text)
+                if isCurrent {
+                    Text("利用中")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(PhonePalette.textSub)
+                } else if let product {
+                    Button(subs.state.source == .purchase ? "変更する" : "購入する") {
+                        Task { await subs.purchase(product) }
+                    }
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(PhonePalette.accent)
+                }
+            }
         }
         .phoneListRow()
     }

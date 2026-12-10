@@ -292,15 +292,28 @@ struct TripDetailView: View {
 
                 Spacer()
 
-                Button {
-                    sizeEditHitID = hit.id
-                } label: {
-                    Text(hit.sizeCm.map { SizeConversion.formatted(cm: $0, unit: sizeUnit) } ?? "サイズ")
-                        .font(.system(size: 12))
-                        .monospacedDigit()
-                        .foregroundStyle(hit.sizeCm == nil ? PhonePalette.textSub : PhonePalette.text)
+                if FeatureGate.canRecordSize(plan: model.entitlement.plan) {
+                    Button {
+                        sizeEditHitID = hit.id
+                    } label: {
+                        Text(hit.sizeCm.map { SizeConversion.formatted(cm: $0, unit: sizeUnit) } ?? "サイズ")
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                            .foregroundStyle(hit.sizeCm == nil ? PhonePalette.textSub : PhonePalette.text)
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    // サイズ記録はプロのみ。フリー／スタンダードではロック表示にし、
+                    // 記録済みの値があればそれだけは見せる（要件のゲーティングUI）。
+                    HStack(spacing: 3) {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 9))
+                        Text(hit.sizeCm.map { SizeConversion.formatted(cm: $0, unit: sizeUnit) } ?? "サイズ")
+                            .font(.system(size: 12))
+                            .monospacedDigit()
+                    }
+                    .foregroundStyle(PhonePalette.textSub)
                 }
-                .buttonStyle(.plain)
 
                 Button {
                     model.setHitKept(hit.id, isKept: !hit.isKept)

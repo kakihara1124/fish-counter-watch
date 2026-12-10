@@ -1,0 +1,199 @@
+import Foundation
+import StoreKit
+#if canImport(UIKit)
+import UIKit
+#endif
+import FishingCore
+
+/// 課金のサービス層（iPhone 側。技術設計書 §5）。
+///
+/// 役割分担:
+/// - StoreKit 2 とのやり取り（商品読み込み・購入・復元・状態監視）は本クラス
+/// - プラン判定のロジックそのものは FishingCore の `EntitlementService`（純関数）
+/// - 判定結果は Watch へ配信する（Watch は StoreKit を一切叩かない。§5.3）
+///
+/// 初月プロ解放は StoreKit のトライアルでは**なく**、アプリ内管理
+/// （`FirstLaunchStore` の初回起動日＋30日）で実現する（決定A・§5.2）。
+/// したがって .storekit / App Store Connect の商品に無料トライアルは
+/// 設定しない。選ばなければ課金は発生せず、自動でフリーへ移行する。
+@MainActor
+@Observable
+final class SubscriptionManager {
+
+    /// 現在の有効プラン判定。画面はこれだけを見ればよい。
+    private(set) var state: EntitlementState = .free
+    /// 初回起動日（初月解放の起点）。
+    private(set) var firstLaunchDate: Date
+    /// 読み込み済みの商品（App Store Connect 登録前は StoreKit テスト
+    /// 環境＝ .storekit 設定からのみ返る）。
+    private(set) var products: [Product] = []
+    /// 商品の読み込み中かどうか。
+    private(set) var isLoadingProducts = false
+    /// 購入・復元の結果メッセージ（画面表示用。成功時は nil）。
+    var notice: String?
+
+    private let appModel: AppModel
+    /// 直近に解決した購入（時間経過による再判定に使う）。
+    private var lastPurchased: PurchasedSubscription?
+    private var updatesTask: Task<Void, Never>?
+    private var started = false
+
+    init(appModel: AppModel) {
+        self.appModel = appModel
+        let firstLaunch = FirstLaunchStore.makeDefault().resolveFirstLaunchDate(now: Date())
+        self.firstLaunchDate = firstLaunch
+        self.state = EntitlementService.evaluate(
+            purchased: nil, firstLaunchDate: firstLaunch, now: Date())
+    }
+
+    // MARK: - 起動
+
+    /// 起動時に1回だけ呼ぶ。商品読み込み・現在の購入状態の反映・
+    /// Transaction 更新の監視を始める。
+    func start() {
+        guard !started else { return }
+        started = true
+        publishState()
+        updatesTask = Task { [weak self] in
+            for await update in Transaction.updates {
+                guard let self else { return }
+                if case .verified(let transaction) = update {
+                    await transaction.finish()
+                }
+                await self.refreshEntitlements()
+            }
+        }
+        Task { [weak self] in
+            await self?.loadProducts()
+            await self?.refreshEntitlements()
+        }
+    }
+
+    // MARK: - 商品
+
+    func loadProducts() async {
+        isLoadingProducts = true
+        defer { isLoadingProducts = false }
+        do {
+            let loaded = try await Product.products(for: SubscriptionProductID.all)
+            // 表示順はプランの序列（スタンダード→プロ）に揃える。
+            products = loaded.sorted {
+                (SubscriptionProductID.plan(for: $0.id)?.rank ?? 0)
+                    < (SubscriptionProductID.plan(for: $1.id)?.rank ?? 0)
+            }
+        } catch {
+            // 商品が引けない環境（ASC 未登録など）では空のままにし、
+            // 画面側は静的な価格表示にフォールバックする。
+            products = []
+        }
+    }
+
+    func product(for plan: SubscriptionPlan) -> Product? {
+        products.first { SubscriptionProductID.plan(for: $0.id) == plan }
+    }
+
+    // MARK: - 購入・復元・管理
+
+    /// 購入する。成功したら購入状態を読み直して即時反映する（§5.4）。
+    func purchase(_ product: Product) async {
+        notice = nil
+        do {
+            let result = try await product.purchase()
+            switch result {
+            case .success(let verification):
+                if case .verified(let transaction) = verification {
+                    await transaction.finish()
+                }
+                await refreshEntitlements()
+            case .userCancelled:
+                break
+            case .pending:
+                notice = "購入は承認待ちです。承認されると自動で反映されます。"
+            @unknown default:
+                break
+            }
+        } catch {
+            notice = "購入を完了できませんでした。通信環境を確認してもう一度お試しください。"
+        }
+    }
+
+    /// 購入の復元（審査必須の導線。§5.4）。`AppStore.sync()` 後に読み直す。
+    func restore() async {
+        notice = nil
+        do {
+            try await AppStore.sync()
+        } catch {
+            notice = "復元を確認できませんでした。通信環境を確認してもう一度お試しください。"
+            return
+        }
+        await refreshEntitlements()
+        if state.source != .purchase {
+            notice = "復元できる購入が見つかりませんでした。"
+        }
+    }
+
+    /// App Store のサブスクリプション管理画面を開く（解約・プラン変更の導線）。
+    func showManageSubscriptions() async {
+        #if canImport(UIKit)
+        guard let scene = UIApplication.shared.connectedScenes
+            .compactMap({ $0 as? UIWindowScene })
+            .first(where: { $0.activationState == .foregroundActive })
+            ?? UIApplication.shared.connectedScenes
+                .compactMap({ $0 as? UIWindowScene }).first
+        else { return }
+        try? await AppStore.showManageSubscriptions(in: scene)
+        await refreshEntitlements()
+        #endif
+    }
+
+    // MARK: - 判定の更新
+
+    /// StoreKit の現在のエンタイトルメントを読み直し、判定を更新する。
+    func refreshEntitlements() async {
+        var purchased: [PurchasedSubscription] = []
+        for await result in Transaction.currentEntitlements {
+            guard case .verified(let transaction) = result else { continue }
+            // 取り消し（返金）済みは無効。対象商品以外も数えない。
+            guard transaction.revocationDate == nil else { continue }
+            guard SubscriptionProductID.plan(for: transaction.productID) != nil else { continue }
+            purchased.append(PurchasedSubscription(
+                productID: transaction.productID,
+                expirationDate: transaction.expirationDate
+            ))
+        }
+        lastPurchased = EntitlementService.resolvePurchased(purchased, now: Date())
+        reevaluate()
+    }
+
+    /// 時間経過だけによる再判定（初月解放の終了・購入の失効）。
+    /// 画面の再表示や定期読み直しのたびに呼んでよい（安価で冪等）。
+    func reevaluate() {
+        let newState = EntitlementService.evaluate(
+            purchased: lastPurchased,
+            firstLaunchDate: firstLaunchDate,
+            now: Date()
+        )
+        if newState != state {
+            state = newState
+        }
+        publishState()
+    }
+
+    /// 判定結果を Watch へ配信する。applicationContext は最新状態で
+    /// 上書きされる経路なので、呼びすぎても害はない。
+    private func publishState() {
+        if let data = state.encodedData() {
+            appModel.publishEntitlement(data)
+        }
+    }
+
+    // MARK: - 表示用
+
+    /// 初月解放の残り日数（解放中でなければ nil）。
+    var introDaysRemaining: Int? {
+        guard state.source == .introUnlock, let ends = state.introEndsAt else { return nil }
+        let seconds = ends.timeIntervalSince(Date())
+        guard seconds > 0 else { return 0 }
+        return Int(ceil(seconds / (24 * 3600)))
+    }
+}

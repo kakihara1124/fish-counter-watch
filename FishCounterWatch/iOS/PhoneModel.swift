@@ -18,6 +18,13 @@ final class PhoneModel {
     var syncCoordinator: SyncCoordinator { appModel.syncCoordinator }
     var startupError: String? { appModel.startupError }
 
+    /// 課金のサービス層。プラン判定はここが一元管理し、判定結果は
+    /// Watch へも配信される（技術設計書 §5.3）。
+    let subscriptions: SubscriptionManager
+
+    /// 現在の有効プラン判定（画面の制限表示はこれと `FeatureGate` で決める）。
+    var entitlement: EntitlementState { subscriptions.state }
+
     /// 全釣行（開始が新しい順。論理削除済みは含まない）。
     private(set) var trips: [Trip] = []
     /// 釣行 ID → その釣行の Hit（論理削除済みを含む。集計は Domain 層が有効分だけ数える）。
@@ -37,12 +44,16 @@ final class PhoneModel {
 
     init(appModel: AppModel) {
         self.appModel = appModel
+        self.subscriptions = SubscriptionManager(appModel: appModel)
+        subscriptions.start()
         reload()
     }
 
     // MARK: - 読み込み
 
     func reload() {
+        // 時間経過によるプラン変化（初月解放の終了など）もここで取り込む。
+        subscriptions.reevaluate()
         let repo = repository
         let allTrips = (try? repo.allTrips()) ?? []
         trips = allTrips
@@ -168,6 +179,13 @@ final class PhoneModel {
     /// 並び替えた候補魚種（設定の並び順モードに従う）。
     func orderedCandidates(mode: SpeciesSortMode) -> [Species] {
         SpeciesOrdering.sorted(candidates, counts: cumulativeCounts, mode: mode)
+    }
+
+    /// その釣行の履歴がプランでロックされるか（フリーの30日制限）。
+    /// ロックは表示だけの話で、データは消えない（再加入で復活する）。
+    func isTripLocked(_ trip: Trip) -> Bool {
+        !FeatureGate.isHistoryVisible(
+            plan: entitlement.plan, tripStartedAt: trip.startedAt, now: Date())
     }
 
     /// 上限の状態（進行中ミラー・詳細の進捗表示用）。

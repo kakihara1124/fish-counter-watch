@@ -30,14 +30,24 @@ struct HistoryView: View {
             } else {
                 Section {
                     ForEach(model.trips, id: \.id) { trip in
-                        NavigationLink(value: trip.id) {
-                            TripRowView(trip: trip)
+                        if model.isTripLocked(trip) {
+                            LockedTripRowView(trip: trip)
+                                .phoneListRow()
+                        } else {
+                            NavigationLink(value: trip.id) {
+                                TripRowView(trip: trip)
+                            }
+                            .phoneListRow()
                         }
-                        .phoneListRow()
                     }
                 } header: {
                     Text("釣行 \(model.trips.count) 件")
                         .foregroundStyle(PhonePalette.textSub)
+                } footer: {
+                    if model.trips.contains(where: { model.isTripLocked($0) }) {
+                        Text("フリーでは30日より前の履歴はロックされます。記録自体は残っており、スタンダード／プロに加入すると再び表示されます。")
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
                 }
             }
         }
@@ -53,6 +63,33 @@ struct HistoryView: View {
         }
         .onAppear { model.reload() }
         .refreshable { model.reload() }
+    }
+}
+
+/// プランでロックされた釣行の行（フリーの履歴30日制限）。
+///
+/// 日付だけは示し、中身（匹数・魚種・場所）は見せない。タップしても
+/// 詳細には進まない（ロックは表示だけの話で、データは残っている）。
+struct LockedTripRowView: View {
+    let trip: Trip
+
+    var body: some View {
+        HStack(spacing: 10) {
+            VStack(alignment: .leading, spacing: 3) {
+                Text(TripDateText.day(trip.startedAt, timeZoneID: trip.timeZoneID))
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PhonePalette.textSub)
+                Text("30日より前の履歴はロックされています")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.textSub)
+            }
+            Spacer()
+            Image(systemName: "lock.fill")
+                .font(.system(size: 13))
+                .foregroundStyle(PhonePalette.textSub)
+        }
+        .padding(.vertical, 4)
+        .contentShape(Rectangle())
     }
 }
 

@@ -93,6 +93,9 @@ final class AppModel {
         settingsChannel.onReceiveSettings = { data in
             DeliveredSettings.store(data)
         }
+        settingsChannel.onReceiveEntitlement = { data in
+            DeliveredEntitlement.store(data)
+        }
         #elseif os(iOS)
         publishAppSettings()
         defaultsObserver = NotificationCenter.default.addObserver(
@@ -111,6 +114,14 @@ final class AppModel {
         if let data = PhoneAppSettings.current().encodedData() {
             settingsChannel.publishSettings(data)
         }
+    }
+
+    /// プラン判定結果を Watch へ送る（iPhone 側のみ）。
+    ///
+    /// 判定そのものは `SubscriptionManager`（iOS）の責務で、ここは
+    /// 伝送の中継だけを行う。購入・復元のたびに最新結果が送り直される。
+    func publishEntitlement(_ data: Data) {
+        settingsChannel.publishEntitlement(data)
     }
     #endif
 

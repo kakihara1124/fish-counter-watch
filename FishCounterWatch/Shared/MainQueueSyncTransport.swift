@@ -17,7 +17,7 @@ import FishingCore
 /// 経由で本クラスへ辿る。ボックスが受け渡すのは参照のみで、ハンドラの
 /// 設定（配線時・メイン）と読み取り（メインキュー上）が競合しない前提で
 /// `@unchecked Sendable` とする。
-final class MainQueueSyncTransport: SyncTransport, AppSettingsChannel {
+final class MainQueueSyncTransport: SyncTransport, AppSettingsChannel, EntitlementChannel {
 
     /// 本クラスへの弱参照だけを持つ受け渡し用の箱。
     private final class WeakBox: @unchecked Sendable {
@@ -32,6 +32,7 @@ final class MainQueueSyncTransport: SyncTransport, AppSettingsChannel {
     var onActivated: (() -> Void)?
     var onAckPublishFailed: ((SyncAck) -> Void)?
     var onReceiveSettings: ((Data) -> Void)?
+    var onReceiveEntitlement: ((Data) -> Void)?
 
     init(inner: WatchConnectivityTransport) {
         self.inner = inner
@@ -52,6 +53,9 @@ final class MainQueueSyncTransport: SyncTransport, AppSettingsChannel {
         inner.onReceiveSettings = { data in
             DispatchQueue.main.async { box.target?.onReceiveSettings?(data) }
         }
+        inner.onReceiveEntitlement = { data in
+            DispatchQueue.main.async { box.target?.onReceiveEntitlement?(data) }
+        }
     }
 
     func activate() {
@@ -68,5 +72,9 @@ final class MainQueueSyncTransport: SyncTransport, AppSettingsChannel {
 
     func publishSettings(_ data: Data) {
         inner.publishSettings(data)
+    }
+
+    func publishEntitlement(_ data: Data) {
+        inner.publishEntitlement(data)
     }
 }

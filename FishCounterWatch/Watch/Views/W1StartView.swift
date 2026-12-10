@@ -50,8 +50,14 @@ struct W1StartView: View {
                     .multilineTextAlignment(.center)
             }
 
-            // キープ上限（OFF 既定。ステッパーは OFF でも効き、触ると自動 ON）
+            // キープ上限（OFF 既定。ステッパーは OFF でも効き、触ると自動 ON。
+            // 上限アラートはスタンダード以上の機能のため、フリーではロック表示）
             HStack(spacing: 6) {
+                if session.isLimitLocked {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                        .foregroundStyle(palette.textSub)
+                }
                 Text("キープ上限")
                     .font(.system(size: 11))
                     .foregroundStyle(palette.textSub)
@@ -65,9 +71,11 @@ struct W1StartView: View {
                         .frame(minWidth: 38)
                     stepperButton("＋", palette: palette) { session.stepLimit(1) }
                 }
+                .disabled(session.isLimitLocked)
                 Toggle("", isOn: $session.limitEnabled)
                     .labelsHidden()
                     .tint(palette.actionBright)
+                    .disabled(session.isLimitLocked)
             }
             .padding(.horizontal, 10)
             .padding(.vertical, 8)

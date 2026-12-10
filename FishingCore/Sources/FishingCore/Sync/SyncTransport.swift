@@ -54,6 +54,19 @@ public protocol AppSettingsChannel: AnyObject {
     func publishSettings(_ data: Data)
 }
 
+/// プラン判定結果（iPhone → Watch）の配信チャネル（技術設計書 §5.3）。
+///
+/// 経路はアプリ設定と同じ applicationContext（キーを分けて併載）。
+/// ペイロードは `EntitlementState`（Domain）を JSON エンコードした `Data`。
+/// Watch は StoreKit を一切叩かず、届いた判定結果で機能制限を適用する。
+/// 中身の解釈はアプリ側の責務で、本チャネルは不透明な Data として運ぶ。
+public protocol EntitlementChannel: AnyObject {
+    /// 判定結果を受信したときに呼ばれる（Watch 側）。
+    var onReceiveEntitlement: ((Data) -> Void)? { get set }
+    /// 判定結果を公開する（iPhone 側）。次に相手が起動・復帰した時点で届く。
+    func publishEntitlement(_ data: Data)
+}
+
 #if canImport(WatchConnectivity)
 import WatchConnectivity
 
@@ -70,12 +83,13 @@ import WatchConnectivity
 /// - 到達可能性（reachable）を使うリアルタイム経路（sendMessage）は v1 では使わない。
 ///   釣行中の iPhone ミラー表示は transferUserInfo の到着で更新されれば十分とし、
 ///   正データの経路と一本化する（§3.2 の「正は transferUserInfo 側」の原則）
-public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSettingsChannel, WCSessionDelegate {
+public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSettingsChannel, EntitlementChannel, WCSessionDelegate {
 
     private enum Keys {
         static let event = "syncEvent"
         static let ack = "syncAck"
         static let settings = "appSettings"
+        static let entitlement = "entitlementState"
     }
 
     public var onReceiveEvent: ((SyncEvent) -> Void)?
@@ -83,6 +97,7 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSetti
     public var onActivated: (() -> Void)?
     public var onAckPublishFailed: ((SyncAck) -> Void)?
     public var onReceiveSettings: ((Data) -> Void)?
+    public var onReceiveEntitlement: ((Data) -> Void)?
 
     /// applicationContext に併載する直近の ack（JSON Data）。
     /// ack と設定は同じ辞書を共有するため、片方だけ送り直すと他方が消える。
@@ -90,6 +105,8 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSetti
     private var lastAckData: Data?
     /// applicationContext に併載する直近のアプリ設定（JSON Data）。iPhone 側のみが持つ。
     private var lastSettingsData: Data?
+    /// applicationContext に併載する直近のプラン判定結果（JSON Data）。iPhone 側のみが持つ。
+    private var lastEntitlementData: Data?
 
     private let session: WCSession?
 
@@ -129,7 +146,12 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSetti
         publishApplicationContext()
     }
 
-    /// 直近の ack と設定を揃えた辞書で applicationContext を更新する。
+    public func publishEntitlement(_ data: Data) {
+        lastEntitlementData = data
+        publishApplicationContext()
+    }
+
+    /// 直近の ack・設定・プラン判定結果を揃えた辞書で applicationContext を更新する。
     /// 戻り値は更新できたかどうか（セッション未アクティブ・例外時は false）。
     ///
     /// セッション未アクティブの間は送れないが、保持した値は残るため、
@@ -145,6 +167,9 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSetti
         }
         if let lastSettingsData {
             context[Keys.settings] = lastSettingsData
+        }
+        if let lastEntitlementData {
+            context[Keys.entitlement] = lastEntitlementData
         }
         guard !context.isEmpty else { return false }
         do {
@@ -200,6 +225,9 @@ public final class WatchConnectivityTransport: NSObject, SyncTransport, AppSetti
         }
         if let data = applicationContext[Keys.settings] as? Data {
             onReceiveSettings?(data)
+        }
+        if let data = applicationContext[Keys.entitlement] as? Data {
+            onReceiveEntitlement?(data)
         }
     }
 

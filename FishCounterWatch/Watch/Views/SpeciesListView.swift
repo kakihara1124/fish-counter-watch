@@ -53,15 +53,22 @@ struct SpeciesListView: View {
             } else {
             List {
                 ForEach(session.orderedCandidates) { species in
+                    let locked = mode == .switching && session.isSpeciesLocked(species.id)
                     Button {
                         session.chooseSpecies(species.id)
                     } label: {
                         HStack {
                             Text(species.name)
                                 .font(.system(size: 15, weight: .bold))
-                                .foregroundStyle(palette.textPrimary)
+                                .foregroundStyle(locked ? palette.textSub : palette.textPrimary)
                             Spacer()
-                            if mode == .switching {
+                            if locked {
+                                // フリーは本命1種のみ（プラン制限）。行は見せて
+                                // ロックを示し、選択は受け付けない。
+                                Image(systemName: "lock.fill")
+                                    .font(.system(size: 11))
+                                    .foregroundStyle(palette.textSub)
+                            } else if mode == .switching {
                                 Text("\(session.countsBySpecies[species.id] ?? 0)匹")
                                     .font(.system(size: 13, weight: .bold))
                                     .monospacedDigit()
@@ -71,6 +78,7 @@ struct SpeciesListView: View {
                         .padding(.vertical, 2)
                     }
                     .buttonStyle(.plain)
+                    .disabled(locked)
                     .listRowBackground(rowBackground(for: species, palette: palette))
                 }
 

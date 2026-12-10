@@ -17,7 +17,9 @@ struct AnalysisView: View {
     var body: some View {
         List {
             kpiSection
-            if summary.tripCount >= 3 {
+            if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
+                lockedSection
+            } else if summary.tripCount >= 3 {
                 speciesSection
                 monthlySection
                 hourlySection
@@ -50,6 +52,36 @@ struct AnalysisView: View {
 
     private var summary: TripAnalytics.Summary {
         TripAnalytics.summary(trips: finishedTrips, hits: allHits)
+    }
+
+    // MARK: - プランでロックされた内訳（プロのみ）
+
+    /// フリー／スタンダードでは内訳（魚種別・月別・時間帯別）を出さず、
+    /// サンプル＋ロック表示で価値を示してから誘導する（要件のゲーティングUI）。
+    /// KPI（総数系）はフリーでも見られるため、上に残している。
+    private var lockedSection: some View {
+        Section {
+            ForEach(["魚種別の集計", "月別推移", "時間帯別の分布"], id: \.self) { title in
+                HStack(spacing: 8) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 12))
+                        .foregroundStyle(PhonePalette.textSub)
+                    Text(title)
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                    Spacer()
+                    Text("プロ")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(PhonePalette.textSub)
+                }
+                .phoneListRow()
+            }
+        } header: {
+            Text("内訳").foregroundStyle(PhonePalette.textSub)
+        } footer: {
+            Text("内訳の分析はプロで使えます。プランの変更は設定タブからできます。")
+                .foregroundStyle(PhonePalette.textSub)
+        }
     }
 
     // MARK: - KPI
