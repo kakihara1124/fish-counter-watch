@@ -20,52 +20,57 @@ import UIKit
 /// 2026-12-10 のシミュレータ撮影で実測し、いずれも無効だった）。
 /// そのため「バーの背後にコンテンツを描かない」方式に切り替える:
 /// 各タブのコンテンツにバー帯域ぶんの下部パディングを入れ、バーの
-/// 背景には TabView 背後の単色（PhonePalette.bg）だけが見えるように
-/// する。ガラス越しに見えるのは一様な濃紺のみとなり、透けは実質消える。
-/// パディング量は `TabBarClearanceMeasurer` がバー実物の位置から実測する。
+/// 背景にはアプリ背景色（PhonePalette.bg）だけが見えるようにする。
+/// ガラス越しに見えるのは一様な濃紺のみとなり、透けは実質消える。
+/// パディング量はホームインジケータ分のセーフエリアにバーの実高を
+/// 加えた値で、`TabBarClearanceMeasurer` が実測して更新する
+/// （UITabBar 実物の frame はカプセルより大きく、帯域の実測には使えない）。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
     @State private var model: PhoneModel?
     /// 浮動タブバーの上端までに必要な下部クリアランス（pt）。
-    /// 初期値は Face ID 機のバー帯域に合わせた概算で、表示後に
-    /// `TabBarClearanceMeasurer` の実測値で更新される。
-    @State private var tabBarClearance: CGFloat = 120
+    /// 初期値は Face ID 機の概算（セーフエリア34＋バー実高78）で、
+    /// 表示後に `TabBarClearanceMeasurer` の実測値で更新される。
+    @State private var tabBarClearance: CGFloat = 112
 
     var body: some View {
-        Group {
-            if let model {
-                TabView {
-                    NavigationStack {
-                        HomeView()
-                    }
-                    .tabItem { Label("ホーム", systemImage: "house.fill") }
-                    .padding(.bottom, tabBarClearance)
+        ZStack {
+            // バー帯域を含む画面全体の地色。バー背後に見えるのはこの色だけ。
+            PhonePalette.bg.ignoresSafeArea()
 
-                    NavigationStack {
-                        HistoryView()
-                    }
-                    .tabItem { Label("履歴", systemImage: "list.bullet") }
-                    .padding(.bottom, tabBarClearance)
+            Group {
+                if let model {
+                    TabView {
+                        NavigationStack {
+                            HomeView()
+                        }
+                        .tabItem { Label("ホーム", systemImage: "house.fill") }
+                        .padding(.bottom, tabBarClearance)
 
-                    NavigationStack {
-                        AnalysisView()
-                    }
-                    .tabItem { Label("分析", systemImage: "chart.bar.fill") }
-                    .padding(.bottom, tabBarClearance)
+                        NavigationStack {
+                            HistoryView()
+                        }
+                        .tabItem { Label("履歴", systemImage: "list.bullet") }
+                        .padding(.bottom, tabBarClearance)
 
-                    NavigationStack {
-                        SettingsView()
+                        NavigationStack {
+                            AnalysisView()
+                        }
+                        .tabItem { Label("分析", systemImage: "chart.bar.fill") }
+                        .padding(.bottom, tabBarClearance)
+
+                        NavigationStack {
+                            SettingsView()
+                        }
+                        .tabItem { Label("設定", systemImage: "gearshape.fill") }
+                        .padding(.bottom, tabBarClearance)
                     }
-                    .tabItem { Label("設定", systemImage: "gearshape.fill") }
-                    .padding(.bottom, tabBarClearance)
+                    .environment(model)
+                    .tint(PhonePalette.action)
+                    .background(TabBarClearanceMeasurer(clearance: $tabBarClearance))
+                } else {
+                    ProgressView()
                 }
-                .environment(model)
-                .tint(PhonePalette.action)
-                // バー帯域（パディングで空けた下部）に見えるのはこの単色だけにする。
-                .background(PhonePalette.bg)
-                .background(TabBarClearanceMeasurer(clearance: $tabBarClearance))
-            } else {
-                ProgressView()
             }
         }
         .preferredColorScheme(.dark)
@@ -77,12 +82,17 @@ struct ContentView: View {
     }
 }
 
-/// UITabBar 実物の上端位置を実測し、画面下端からの距離を返す計測ビュー。
+/// 下部クリアランスを実測して更新する計測ビュー。
 ///
-/// 浮動バーの帯域は機種（ホームインジケータの有無等）で変わるため、
-/// 固定値ではなく実物から測る。TabView の `.background` に置いて使う。
+/// クリアランス = 画面下端のセーフエリア（ホームインジケータ分）＋
+/// 浮動バー本体の実高（約78pt）。バー帯域は機種で変わるのは主に
+/// セーフエリア分なので、window の safeAreaInsets から組み立てる。
+/// TabView の `.background` に置いて使う。
 private struct TabBarClearanceMeasurer: UIViewRepresentable {
     @Binding var clearance: CGFloat
+
+    /// 浮動バー本体（カプセル）の実高と上下マージンの概算。
+    private static let barHeight: CGFloat = 78
 
     func makeUIView(context: Context) -> UIView {
         let view = UIView(frame: .zero)
@@ -92,45 +102,20 @@ private struct TabBarClearanceMeasurer: UIViewRepresentable {
     }
 
     func updateUIView(_ uiView: UIView, context: Context) {
-        // 階層に組み込まれレイアウトが済んだ後に測るため、次のランループで計測する。
+        // window に載ってからでないとセーフエリアが確定しないため、
+        // 次のランループで計測する。
         DispatchQueue.main.async {
             measure(from: uiView)
         }
     }
 
     private func measure(from view: UIView) {
-        guard let window = view.window,
-              let tabBar = Self.findTabBar(from: view),
-              tabBar.bounds.height >= 20
-        else { return }
-        let frameInWindow = tabBar.convert(tabBar.bounds, to: window)
-        // バー上端から画面下端までの距離＋わずかな余白が、背後に
-        // コンテンツを描かないために必要なクリアランス。
-        let needed = window.bounds.height - frameInWindow.minY + 6
-        let clamped = min(max(needed, 56), 180)
+        guard let window = view.window else { return }
+        let needed = window.safeAreaInsets.bottom + Self.barHeight
+        let clamped = min(max(needed, 70), 140)
         if abs(clamped - clearance) > 0.5 {
             clearance = clamped
         }
-    }
-
-    private static func findTabBar(from view: UIView) -> UITabBar? {
-        var ancestor: UIView? = view
-        while let current = ancestor {
-            if let tabBar = findTabBar(in: current) { return tabBar }
-            ancestor = current.superview
-        }
-        if let window = view.window {
-            return findTabBar(in: window)
-        }
-        return nil
-    }
-
-    private static func findTabBar(in root: UIView) -> UITabBar? {
-        if let tabBar = root as? UITabBar { return tabBar }
-        for subview in root.subviews {
-            if let tabBar = findTabBar(in: subview) { return tabBar }
-        }
-        return nil
     }
 }
 
