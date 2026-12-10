@@ -3,7 +3,8 @@ import XCTest
 /// Watch アプリの画面確認＋基本フロー用 UI テスト（screenshots ワークフロー専用）。
 ///
 /// 起動引数 `-UITestSeed <mode>` で状態を作り分ける:
-/// - `watchStart`: 魚種だけ投入（W1 開始画面／基本フローの出発点）
+/// - `watchStart`: 魚種だけ投入・設定未受信（上限行なしの W1／基本フローの出発点）
+/// - `watchStartLimit`: 上限設定 ON 相当（上限行ありの W1）
 /// - `watchActive`: 進行中の釣行を投入（W2 に合計8匹で直接入る）
 /// - `watchActiveNight`: 進行中の釣行＋夜間モード ON
 ///
@@ -64,6 +65,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             app.buttons["釣行スタート"].waitForExistence(timeout: 20),
             "W1 の開始ボタンが表示されませんでした"
         )
+        XCTAssertFalse(app.staticTexts["キープ上限"].exists, "初期状態の W1 に上限行が出ています")
         takeScreenshot(app, name: "watch-01-w1-start")
     }
 
@@ -73,6 +75,8 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             plusOneButton(app, total: 8).waitForExistence(timeout: 20),
             "W2（合計8匹）が表示されませんでした"
         )
+        XCTAssertFalse(app.staticTexts["上限OFF"].exists, "上限なし釣行の W2 に上限OFFが出ています")
+        XCTAssertFalse(app.buttons["リリース"].exists, "上限なし釣行の W2 にリリースが出ています")
         takeScreenshot(app, name: "watch-02-w2-counter")
     }
 
@@ -156,5 +160,19 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             app.buttons["釣行スタート"].waitForExistence(timeout: 15),
             "終了後に W1 へ戻りませんでした"
         )
+    }
+
+    /// iPhone 設定でキープ上限アラートを ON にした場合だけ出る W1 の上限行。
+    func test06W1LimitEnabledScreenshot() {
+        let app = launch(mode: "watchStartLimit")
+        XCTAssertTrue(
+            app.buttons["釣行スタート"].waitForExistence(timeout: 20),
+            "W1 の開始ボタンが表示されませんでした"
+        )
+        XCTAssertTrue(
+            app.staticTexts["キープ上限"].waitForExistence(timeout: 10),
+            "設定 ON 相当の W1 に上限行が表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-06-w1-limit-enabled")
     }
 }

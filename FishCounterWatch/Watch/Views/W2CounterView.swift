@@ -24,9 +24,11 @@ struct W2CounterView: View {
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundStyle(palette.accent)
                     Spacer()
-                    Text(limitLabel)
-                        .font(.system(size: 11))
-                        .foregroundStyle(palette.textSub)
+                    if let limitLabel {
+                        Text(limitLabel)
+                            .font(.system(size: 11))
+                            .foregroundStyle(palette.textSub)
+                    }
                 }
                 .padding(.horizontal, 16)
                 .padding(.top, 2)
@@ -124,16 +126,17 @@ struct W2CounterView: View {
             }
 
             // W5 上限アラート（重ねて表示）
-            if session.showLimitAlert {
+            if session.hasLimit && session.showLimitAlert {
                 W5LimitAlertView(session: session)
             }
         }
         .animation(.easeOut(duration: 0.2), value: session.flashMessage)
     }
 
-    /// 右上の上限表示（上限OFF／キープ数／上限到達）。
-    private var limitLabel: String {
-        guard let limit = session.trip?.keepLimit else { return "上限OFF" }
+    /// 右上の上限表示（上限あり釣行のキープ数／上限到達）。
+    /// 上限なし釣行では「上限OFF」も含め何も表示しない。
+    private var limitLabel: String? {
+        guard let limit = session.trip?.keepLimit else { return nil }
         if session.limitStatus == .reached { return "上限到達" }
         return "キープ \(session.keptCount)/\(limit)"
     }

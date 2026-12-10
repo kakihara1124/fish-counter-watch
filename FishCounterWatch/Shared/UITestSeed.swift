@@ -9,7 +9,8 @@ import FishingCore
 /// Release ビルドにはコード自体が含まれないため本番の挙動に影響しない。
 ///
 /// モード:
-/// - `watchStart`: Watch 用。魚種プリセットのみ（W1 開始画面・基本フロー用）
+/// - `watchStart`: Watch 用。魚種プリセットのみ・設定未受信（上限行なしの W1／基本フロー用）
+/// - `watchStartLimit`: Watch 用。魚種プリセット＋上限設定 ON の配信（上限行ありの W1）
 /// - `watchActive`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、現在魚種はサワラ）
 /// - `watchActiveNight`: `watchActive` ＋夜間モードを端末ローカル設定で ON にする
 /// - `watchLimit`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、キープ上限9匹）。
@@ -33,6 +34,8 @@ enum UITestSeed {
             switch mode {
             case "watchStart":
                 try seedWatchStart(repository: repository)
+            case "watchStartLimit":
+                try seedWatchStart(repository: repository, limitEnabled: true)
             case "watchActive":
                 try seedWatchActive(repository: repository, night: false)
             case "watchActiveNight":
@@ -75,7 +78,7 @@ enum UITestSeed {
 
     // MARK: - Watch
 
-    private static func seedWatchStart(repository: TripRepository) throws {
+    private static func seedWatchStart(repository: TripRepository, limitEnabled: Bool = false) throws {
         _ = try seedPresets(repository: repository)
         // 初回の位置情報説明シートで基本フローが止まらないよう、説明済みにする。
         UserDefaults.standard.set(true, forKey: "watch.locationExplained")
@@ -85,6 +88,26 @@ enum UITestSeed {
             NightModeSetting.off.rawValue,
             forKey: NightMode.userDefaultsKey
         )
+        // 前の UI テストの配信値を持ち越さない。初期状態は設定未受信、
+        // ON 撮影だけ iPhone 設定 ON 相当の配信値を置く。プランも未受信に戻す。
+        UserDefaults.standard.removeObject(forKey: DeliveredEntitlement.userDefaultsKey)
+        if limitEnabled {
+            storeDeliveredSettings(keepLimitEnabled: true)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppSettingsKeys.delivered)
+        }
+    }
+
+    private static func storeDeliveredSettings(keepLimitEnabled: Bool) {
+        let settings = AppSettings(
+            keepLimitDefaultEnabled: keepLimitEnabled,
+            keepLimitDefaultValue: 10,
+            nightMode: .off,
+            speciesSortMode: .frequency
+        )
+        if let data = settings.encodedData() {
+            DeliveredSettings.store(data)
+        }
     }
 
     private static func seedWatchActive(
@@ -99,6 +122,14 @@ enum UITestSeed {
             (night ? NightModeSetting.on : NightModeSetting.off).rawValue,
             forKey: NightMode.userDefaultsKey
         )
+        UserDefaults.standard.removeObject(forKey: DeliveredEntitlement.userDefaultsKey)
+        if keepLimit != nil {
+            // 上限ありで開始済みの釣行は、途中で設定 OFF になっても
+            // 保存済み上限で W2/W5 が動き続けることを撮影・動画でも通す。
+            storeDeliveredSettings(keepLimitEnabled: false)
+        } else {
+            UserDefaults.standard.removeObject(forKey: AppSettingsKeys.delivered)
+        }
         guard let sawara = species["サワラ"], let aji = species["アジ"] else { return }
 
         let now = Date()

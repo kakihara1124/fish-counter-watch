@@ -2,9 +2,9 @@ import SwiftUI
 
 /// W1 釣行開始。
 ///
-/// 要素は「本命魚種ボタン／キープ上限の行／開始ボタン」の3つだけを、
-/// 画面中央に縦に集約する（承認済みプロトタイプの確定レイアウト。
-/// 前回サマリーや潮まわり等の埋め草カードは入れない）。
+/// 初期状態の要素は「本命魚種ボタン／開始ボタン」だけを画面中央に
+/// 縦に集約する。キープ上限の行は、iPhone 設定で ON にした場合だけ加える
+/// （2026-12-10 の変更。前回サマリーや潮まわり等の埋め草カードは入れない）。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
 
@@ -50,36 +50,38 @@ struct W1StartView: View {
                     .multilineTextAlignment(.center)
             }
 
-            // キープ上限（OFF 既定。ステッパーは OFF でも効き、触ると自動 ON。
-            // 上限アラートはスタンダード以上の機能のため、フリーではロック表示）
-            HStack(spacing: 6) {
-                if session.isLimitLocked {
-                    Image(systemName: "lock.fill")
-                        .font(.system(size: 10))
+            if session.limitRowPresentation != .hidden {
+                // キープ上限（iPhone 設定 ON の場合だけ表示。その釣行だけ OFF に
+                // しても行は残り、ステッパーに触ると自動 ON。フリーではロック表示）
+                HStack(spacing: 6) {
+                    if session.isLimitLocked {
+                        Image(systemName: "lock.fill")
+                            .font(.system(size: 10))
+                            .foregroundStyle(palette.textSub)
+                    }
+                    Text("キープ上限")
+                        .font(.system(size: 11))
                         .foregroundStyle(palette.textSub)
-                }
-                Text("キープ上限")
-                    .font(.system(size: 11))
-                    .foregroundStyle(palette.textSub)
-                Spacer()
-                HStack(spacing: 5) {
-                    stepperButton("−", palette: palette) { session.stepLimit(-1) }
-                    Text("\(session.limitValue)匹")
-                        .font(.system(size: 13, weight: .heavy))
-                        .monospacedDigit()
-                        .foregroundStyle(palette.textPrimary)
-                        .frame(minWidth: 38)
-                    stepperButton("＋", palette: palette) { session.stepLimit(1) }
-                }
-                .disabled(session.isLimitLocked)
-                Toggle("", isOn: $session.limitEnabled)
-                    .labelsHidden()
-                    .tint(palette.actionBright)
+                    Spacer()
+                    HStack(spacing: 5) {
+                        stepperButton("−", palette: palette) { session.stepLimit(-1) }
+                        Text("\(session.limitValue)匹")
+                            .font(.system(size: 13, weight: .heavy))
+                            .monospacedDigit()
+                            .foregroundStyle(palette.textPrimary)
+                            .frame(minWidth: 38)
+                        stepperButton("＋", palette: palette) { session.stepLimit(1) }
+                    }
                     .disabled(session.isLimitLocked)
+                    Toggle("", isOn: $session.limitEnabled)
+                        .labelsHidden()
+                        .tint(palette.actionBright)
+                        .disabled(session.isLimitLocked)
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 8)
+                .background(palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 14))
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .background(palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 14))
 
             // 開始
             Button {

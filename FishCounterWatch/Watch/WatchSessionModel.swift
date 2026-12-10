@@ -48,9 +48,13 @@ final class WatchSessionModel {
     // W1 の入力状態
     /// 本命魚種（開始時に選ばれている魚種）。
     var selectedSpeciesID: UUID?
-    /// キープ上限を使うか。既定は OFF（要件定義の決定）。釣行ごとに W1 で決める。
+    /// W1 に上限行そのものを出すか。iPhone 設定 ON の場合だけ表示する
+    /// （2026-12-10 の変更）。釣行ごとの ON/OFF とは別に保持する。
+    private(set) var limitRowPresentation: KeepLimitStartRowPresentation = .hidden
+    /// その釣行でキープ上限を使うか。設定 ON のとき設定値を初期状態とし、
+    /// W1 でその釣行だけ切り替えられる。OFF にしても上限行は消えない。
     var limitEnabled = false
-    /// キープ上限の値。前回の値だけは復元する（ON/OFF は毎回 OFF 既定）。
+    /// キープ上限の値。設定 ON のときは配信された設定値を初期値にする。
     var limitValue = 10
 
     /// 魚種リストの並び順（配信があれば配信値、無ければ頻度順）。
@@ -64,8 +68,8 @@ final class WatchSessionModel {
     /// 制限の適用は次回釣行開始時から）。復元時は開始時に保存した写しを読む。
     private(set) var tripPlan: SubscriptionPlan = .pro
 
-    /// 上限アラートがプランでロックされるか（スタンダード以上で使える）。
-    var isLimitLocked: Bool { !FeatureGate.canUseKeepLimit(plan: currentPlan) }
+    /// 表示中の上限行がプランでロックされているか。
+    var isLimitLocked: Bool { limitRowPresentation == .locked }
 
     // フィードバック表示
     /// W5 上限アラートを表示するか。
@@ -102,7 +106,7 @@ final class WatchSessionModel {
         currentSpeciesID.map { CatchStats.count(hits, forSpecies: $0) } ?? 0
     }
     /// この釣行に上限があるか。
-    var hasLimit: Bool { trip?.keepLimit != nil }
+    var hasLimit: Bool { KeepLimitPresentation.showsCounterLimitUI(tripKeepLimit: trip?.keepLimit) }
     /// 上限の状態（未満／接近／到達）。
     var limitStatus: KeepLimitStatus {
         KeepLimit.status(keptCount: keptCount, limit: trip?.keepLimit)
@@ -183,6 +187,10 @@ final class WatchSessionModel {
         let initial = TripStartDefaults.initialLimit(
             delivered: delivered,
             lastUsedValue: savedLastLimitValue()
+        )
+        limitRowPresentation = KeepLimitPresentation.startRow(
+            delivered: delivered,
+            plan: currentPlan
         )
         limitEnabled = initial.enabled
         limitValue = initial.value
@@ -285,11 +293,11 @@ final class WatchSessionModel {
 
     // MARK: - W1: 釣行開始
 
-    /// 上限ステッパー。OFF のまま触ったら自動で ON にする
+    /// 上限ステッパー。その釣行だけ OFF のまま触ったら自動で ON にする
     /// （プロトタイプで確定した挙動: OFF でもステッパーは効く）。
-    /// プランでロックされている間は操作を受け付けない。
+    /// 行が非表示・ロック中の間は操作を受け付けない。
     func stepLimit(_ delta: Int) {
-        guard !isLimitLocked else { return }
+        guard limitRowPresentation == .editable else { return }
         if !limitEnabled {
             limitEnabled = true
         }
@@ -353,7 +361,11 @@ final class WatchSessionModel {
         do {
             let newTrip = try repository.startTrip(
                 kind: kind,
-                keepLimit: (limitEnabled && !isLimitLocked) ? limitValue : nil,
+                keepLimit: KeepLimitPresentation.tripLimit(
+                    startRow: limitRowPresentation,
+                    tripEnabled: limitEnabled,
+                    value: limitValue
+                ),
                 currentSpeciesID: speciesID
             )
             trip = newTrip
@@ -445,7 +457,7 @@ final class WatchSessionModel {
             return
         }
         reloadTripData()
-        if limitStatus == .reached && statusBefore != .reached {
+        if hasLimit && limitStatus == .reached && statusBefore != .reached {
             Haptics.limitReached()
             showLimitAlert = true
         } else if Milestone.isMilestone(speciesCount: currentCount) {

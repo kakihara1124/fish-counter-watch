@@ -110,6 +110,72 @@ final class AppSettingsTests: XCTestCase {
         )
     }
 
+    // MARK: - KeepLimitPresentation（2026-12-10: 設定 ON の人だけ Watch に表示）
+
+    func testKeepLimitStartRowHiddenWithoutDeliveryForEveryPlan() {
+        for plan in SubscriptionPlan.allCases {
+            XCTAssertEqual(
+                KeepLimitPresentation.startRow(delivered: nil, plan: plan),
+                .hidden,
+                "設定未受信ではプランによらず W1 に上限行を出さない"
+            )
+        }
+    }
+
+    func testKeepLimitStartRowHiddenWhenSettingOffForEveryPlan() {
+        let delivered = AppSettings(keepLimitDefaultEnabled: false, keepLimitDefaultValue: 20)
+        for plan in SubscriptionPlan.allCases {
+            XCTAssertEqual(
+                KeepLimitPresentation.startRow(delivered: delivered, plan: plan),
+                .hidden,
+                "設定 OFF ではロック表示も含め W1 に上限行を出さない"
+            )
+        }
+    }
+
+    func testKeepLimitStartRowEditableWhenSettingOnAndPlanAllows() {
+        let delivered = AppSettings(keepLimitDefaultEnabled: true, keepLimitDefaultValue: 20)
+        XCTAssertEqual(KeepLimitPresentation.startRow(delivered: delivered, plan: .standard), .editable)
+        XCTAssertEqual(KeepLimitPresentation.startRow(delivered: delivered, plan: .pro), .editable)
+    }
+
+    func testKeepLimitStartRowLockedWhenSettingOnButFree() {
+        let delivered = AppSettings(keepLimitDefaultEnabled: true, keepLimitDefaultValue: 20)
+        let row = KeepLimitPresentation.startRow(delivered: delivered, plan: .free)
+        XCTAssertEqual(row, .locked)
+        XCTAssertNil(
+            KeepLimitPresentation.tripLimit(startRow: row, tripEnabled: true, value: 20),
+            "フリーでは設定 ON でも上限付き釣行を開始できない"
+        )
+    }
+
+    func testTripOnlyOffKeepsEditableRowButStartsWithoutLimit() {
+        let delivered = AppSettings(keepLimitDefaultEnabled: true, keepLimitDefaultValue: 20)
+        let row = KeepLimitPresentation.startRow(delivered: delivered, plan: .pro)
+        XCTAssertEqual(row, .editable, "行の表示可否は釣行ごとの ON/OFF とは独立")
+        XCTAssertNil(KeepLimitPresentation.tripLimit(startRow: row, tripEnabled: false, value: 20))
+        XCTAssertEqual(
+            KeepLimitPresentation.tripLimit(startRow: row, tripEnabled: true, value: 20),
+            20,
+            "同じ行のまま再度 ON に戻せる"
+        )
+    }
+
+    func testHiddenRowIgnoresStaleEnabledState() {
+        XCTAssertNil(KeepLimitPresentation.tripLimit(startRow: .hidden, tripEnabled: true, value: 20))
+    }
+
+    func testCounterLimitUIDependsOnlyOnSavedTripLimit() {
+        XCTAssertFalse(
+            KeepLimitPresentation.showsCounterLimitUI(tripKeepLimit: nil),
+            "上限なし釣行では上限OFF・進捗・リリース・W5 を出さない"
+        )
+        XCTAssertTrue(
+            KeepLimitPresentation.showsCounterLimitUI(tripKeepLimit: 10),
+            "上限ありで開始した進行中釣行は、途中の設定変更によらず上限 UI を維持する"
+        )
+    }
+
     // MARK: - sortMode / effectiveSettings の解決
 
     func testSortModeUsesDeliveredElseFrequency() {

@@ -4,7 +4,7 @@ import FishingCore
 /// 設定タブ。
 ///
 /// - 魚種マスタ（追加・改名・削除。改名は全記録に反映、削除しても履歴表示は残る）
-/// - キープ上限アラートの既定値（既定は OFF）
+/// - キープ上限アラート（既定は OFF。ON の場合だけ Watch 開始画面に表示）
 /// - サイズ単位 cm／inch、夜間モード（自動／ON／OFF）
 /// - プラン（現在のプラン表示・購入・復元・管理。判定は SubscriptionManager）
 struct SettingsView: View {
@@ -152,21 +152,23 @@ struct SettingsView: View {
             Toggle("キープ上限アラート", isOn: $limitDefaultEnabled)
                 .tint(PhonePalette.action)
                 .phoneListRow()
-            Stepper(value: $limitDefaultValue, in: 1...999) {
-                HStack {
-                    Text("上限の既定値")
-                        .foregroundStyle(PhonePalette.text)
-                    Spacer()
-                    Text("\(limitDefaultValue) 匹")
-                        .monospacedDigit()
-                        .foregroundStyle(PhonePalette.textSub)
+            if limitDefaultEnabled {
+                Stepper(value: $limitDefaultValue, in: 1...999) {
+                    HStack {
+                        Text("上限の既定値")
+                            .foregroundStyle(PhonePalette.text)
+                        Spacer()
+                        Text("\(limitDefaultValue) 匹")
+                            .monospacedDigit()
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
                 }
+                .phoneListRow()
             }
-            .phoneListRow()
         } header: {
             Text("キープ上限").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("既定はOFFです。この既定値は Watch の開始画面に反映されます。釣行ごとに開始画面でも切り替えられます。")
+            Text("OFFではWatchに表示されません。ONにするとWatchの開始画面に表示され、釣行ごとに切り替えられます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
