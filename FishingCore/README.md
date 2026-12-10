@@ -81,7 +81,7 @@ Tests/FishingCoreTests/    … ドメインロジック／リポジトリ／同�
 
 ## 課金（フェーズB-1 で実装済み。技術設計書 §5）
 
-- **判定ロジック**: `EntitlementService`（Domain）は純ロジック。入力は購入済みサブスクリプション（`PurchasedSubscription`）と初回起動日だけで、優先順位は「購入 ＞ 初月解放 ＞ フリー」（§5.3）。StoreKit の読み取りは iPhone 側 `SubscriptionManager` の責務で、本パッケージは StoreKit に依存しない
+- **判定ロジック**: `EntitlementService`（Domain）は純ロジック。入力は購入済みサブスクリプション（`PurchasedSubscription`）と初回起動日だけで、合成は max方式（解放期間中は max（購入プラン, プロ解放）、終了後は購入プラン or フリー。2026-12-10 決定変更、§5.3）。StoreKit の読み取りは iPhone 側 `SubscriptionManager` の責務で、本パッケージは StoreKit に依存しない
 - **初月解放**: StoreKit のトライアルは使わず、`FirstLaunchStore` が初回起動日を端末ローカル＋ iCloud Key-Value Store に保持し、30日間プロを解放する。解決規則は「両方にあれば古い方を正とし、欠けた側へ補う」（再インストールによるリセット抑止。完全な防止は不可能で、§8 リスク1として許容）。`EntitlementState` は `AppSettings` と同じ値型 DTO のためスキーマ版は上げていない
 - **機能ゲート**: `FeatureGate`（Domain）に制限を集約（フリー: 魚種は本命1種のみ／履歴30日／上限・夜間はスタンダード以上／分析・サイズ・CSV はプロのみ）。降格時もデータは消さず、表示側でロックする
 - **Watch への配信**: 判定結果（`EntitlementState`）は `EntitlementChannel`（Sync）が applicationContext で運ぶ（ack・設定とキーを分けて併載）。Watch は StoreKit を一切叩かない
