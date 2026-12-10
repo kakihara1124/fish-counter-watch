@@ -59,6 +59,11 @@ final class WatchSessionModel {
 
     /// 魚種リストの並び順（配信があれば配信値、無ければ頻度順）。
     private(set) var sortMode: SpeciesSortMode = .frequency
+    /// 復帰時の再読込で、未変更の設定により W1 の釣行ごとの編集を
+    /// 巻き戻さないための直近適用値。
+    private var hasAppliedStartDefaults = false
+    private var lastAppliedDeliveredSettings: AppSettings?
+    private var lastAppliedPlan: SubscriptionPlan?
 
     /// プラン判定（iPhone から配信された最新結果）。未受信なら制限なし。
     var currentPlan: SubscriptionPlan { DeliveredEntitlement.currentPlan }
@@ -182,15 +187,24 @@ final class WatchSessionModel {
     /// W1 の初期状態を解決する: 配信された設定を優先し、無ければ端末
     /// ローカルの前回値にフォールバックする（`TripStartDefaults` が規則）。
     /// 釣行中は W1 を表示しないため、開始前の値だけを触る。
-    private func applyStartDefaults() {
+    private func applyStartDefaults(force: Bool = false) {
         let delivered = DeliveredSettings.current
+        let plan = currentPlan
+        if !force, hasAppliedStartDefaults,
+           delivered == lastAppliedDeliveredSettings,
+           plan == lastAppliedPlan {
+            return
+        }
+        hasAppliedStartDefaults = true
+        lastAppliedDeliveredSettings = delivered
+        lastAppliedPlan = plan
         let initial = TripStartDefaults.initialLimit(
             delivered: delivered,
             lastUsedValue: savedLastLimitValue()
         )
         limitRowPresentation = KeepLimitPresentation.startRow(
             delivered: delivered,
-            plan: currentPlan
+            plan: plan
         )
         limitEnabled = initial.enabled
         limitValue = initial.value
@@ -521,8 +535,8 @@ final class WatchSessionModel {
         showLimitAlert = false
         flashMessage = nil
         selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
-        // 次回の W1 は配信設定込みの初期値で開く。
-        applyStartDefaults()
+        // 次回の W1 は、前回の釣行だけの編集を持ち越さず配信設定の初期値で開く。
+        applyStartDefaults(force: true)
         screen = .start
     }
 
