@@ -53,32 +53,39 @@ struct W1StartView: View {
             if session.limitRowPresentation != .hidden {
                 // キープ上限（iPhone 設定 ON の場合だけ表示。その釣行だけ OFF に
                 // しても行は残り、ステッパーに触ると自動 ON。フリーではロック表示）
-                HStack(spacing: 6) {
+                HStack(spacing: 3) {
                     if session.isLimitLocked {
                         Image(systemName: "lock.fill")
-                            .font(.system(size: 10))
+                            .font(.system(size: 8))
                             .foregroundStyle(palette.textSub)
                     }
-                    Text("キープ上限")
-                        .font(.system(size: 11))
+                    // Watch の幅では「キープ上限」が省略されるため、表示は「上限」。
+                    // 読み上げ・UI テスト用には正式名を保持する。
+                    Text("上限")
+                        .font(.system(size: 11, weight: .semibold))
                         .foregroundStyle(palette.textSub)
-                    Spacer()
-                    HStack(spacing: 5) {
+                        .fixedSize(horizontal: true, vertical: false)
+                        .accessibilityLabel("キープ上限")
+                        .accessibilityIdentifier("keep-limit-label")
+                    Spacer(minLength: 0)
+                    HStack(spacing: 4) {
                         stepperButton("−", palette: palette) { session.stepLimit(-1) }
                         Text("\(session.limitValue)匹")
                             .font(.system(size: 13, weight: .heavy))
                             .monospacedDigit()
                             .foregroundStyle(palette.textPrimary)
-                            .frame(minWidth: 38)
+                            .frame(minWidth: 36)
                         stepperButton("＋", palette: palette) { session.stepLimit(1) }
                     }
                     .disabled(session.isLimitLocked)
                     Toggle("", isOn: $session.limitEnabled)
                         .labelsHidden()
                         .tint(palette.actionBright)
+                        .scaleEffect(0.82)
+                        .frame(width: 42, height: 26)
                         .disabled(session.isLimitLocked)
                 }
-                .padding(.horizontal, 10)
+                .padding(.horizontal, 8)
                 .padding(.vertical, 8)
                 .background(palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 14))
             }
@@ -116,7 +123,7 @@ struct W1StartView: View {
             Text(label)
                 .font(.system(size: 14, weight: .bold))
                 .foregroundStyle(palette.textPrimary)
-                .frame(width: 22, height: 22)
+                .frame(width: 20, height: 20)
                 .background(palette.stepperFill, in: Circle())
         }
         .buttonStyle(.plain)

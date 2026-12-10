@@ -65,7 +65,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             app.buttons["釣行スタート"].waitForExistence(timeout: 20),
             "W1 の開始ボタンが表示されませんでした"
         )
-        XCTAssertFalse(app.staticTexts["キープ上限"].exists, "初期状態の W1 に上限行が出ています")
+        XCTAssertFalse(app.staticTexts["keep-limit-label"].exists, "初期状態の W1 に上限行が出ています")
         takeScreenshot(app, name: "watch-01-w1-start")
     }
 
@@ -170,7 +170,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W1 の開始ボタンが表示されませんでした"
         )
         XCTAssertTrue(
-            app.staticTexts["キープ上限"].waitForExistence(timeout: 10),
+            app.staticTexts["keep-limit-label"].waitForExistence(timeout: 10),
             "設定 ON 相当の W1 に上限行が表示されませんでした"
         )
         takeScreenshot(app, name: "watch-06-w1-limit-enabled")
