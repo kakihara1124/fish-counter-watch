@@ -1,0 +1,121 @@
+name: Font Variants
+
+# 手動実行専用。フォント比較案（案1〜3）のホーム／分析画面を
+# iPhone シミュレータで撮影し、artifact としてアップロードする。
+# 撮影は FontVariantScreenshotTests が起動引数 -FontVariant で案を切り替える。
+on:
+  workflow_dispatch:
+
+jobs:
+  font-variants:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+
+      - name: Resolve iPhone simulator
+        id: sims
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, sys
+
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def version_of(runtime_key):
+              nums = re.findall(r"\d+", runtime_key)
+              return tuple(int(n) for n in nums[-2:]) if len(nums) >= 2 else (0,)
+
+          candidates = []
+          for runtime, devices in data["devices"].items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d["name"].startswith("iPhone"):
+                      candidates.append((version_of(runtime), d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          if not candidates:
+              sys.exit("iPhone シミュレータが見つかりません")
+          print(f"iPhone: {candidates[0][1]} ({candidates[0][2]})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"iphone_udid={candidates[0][2]}\n")
+          PYEOF
+
+      - name: Run font variant UI tests
+        id: ios_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatch \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone_udid }}" \
+            -only-testing:FishCounterWatchUITests/FontVariantScreenshotTests \
+            -resultBundlePath "$PWD/build/FontVariants.xcresult"
+
+      - name: Export screenshots from result bundle
+        if: always()
+        run: |
+          mkdir -p screenshots
+          bundle="build/FontVariants.xcresult"
+          if [ -d "$bundle" ]; then
+            out="build/export-FontVariants"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$out" || true
+            EXPORT_DIR="$out" SCREENSHOT_DIR="$PWD/screenshots" python3 - <<'PYEOF'
+          import json, os, re, shutil
+
+          export_dir = os.environ["EXPORT_DIR"]
+          target_dir = os.environ["SCREENSHOT_DIR"]
+          manifest_path = os.path.join(export_dir, "manifest.json")
+          if not os.path.exists(manifest_path):
+              print(f"manifest.json not found in {export_dir}")
+              raise SystemExit(0)
+          with open(manifest_path) as f:
+              manifest = json.load(f)
+          name_pattern = re.compile(r"^((?:ios|watch)-\d+-[a-z0-9-]+)")
+          used = set()
+          for entry in manifest:
+              for attachment in entry.get("attachments", []):
+                  exported = attachment.get("exportedFileName", "")
+                  suggested = attachment.get("suggestedHumanReadableName", exported)
+                  match = name_pattern.match(suggested)
+                  if not match:
+                      print(f"skipped: {suggested}")
+                      continue
+                  base = match.group(1)
+                  name = base + ".png"
+                  counter = 2
+                  while name in used:
+                      name = f"{base}-{counter}.png"
+                      counter += 1
+                  used.add(name)
+                  src = os.path.join(export_dir, exported)
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join(target_dir, name))
+                      print(f"{exported} -> {name}")
+          PYEOF
+          fi
+          ls -la screenshots/
+
+      - name: Upload font variant screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: font-variants
+          path: screenshots/
+          if-no-files-found: warn
+
+      - name: Report test outcome
+        if: always()
+        run: |
+          echo "iOS UI tests: ${{ steps.ios_tests.outcome }}"
+          if [ "${{ steps.ios_tests.outcome }}" != "success" ]; then
+            echo "::warning::UI テストが失敗しました（スクリーンショットは可能な範囲で回収済み）"
+          fi

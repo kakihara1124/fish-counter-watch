@@ -43,7 +43,8 @@ struct FlatBarRow: View {
     var body: some View {
         HStack(spacing: 10) {
             Text(label)
-                .font(.system(size: 13))
+                .font(PhoneType.barLabel)
+                .tracking(PhoneType.barLabelTracking)
                 .foregroundStyle(PhonePalette.text)
                 .frame(width: 76, alignment: .leading)
                 .lineLimit(1)
@@ -59,7 +60,7 @@ struct FlatBarRow: View {
             .frame(height: 10)
             HStack(spacing: 4) {
                 Text("\(value)")
-                    .font(.system(size: 13, weight: .semibold))
+                    .font(PhoneType.barValue)
                     .monospacedDigit()
                     .foregroundStyle(PhonePalette.text)
                 if let trailing {

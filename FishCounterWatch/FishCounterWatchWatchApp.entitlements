@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- iCloud Key-Value Store: iOS アプリと同じ識別子を使う（$(CFBundleIdentifier) は
+	     Watch アプリ側では watchkitapp の ID に展開される。KVS の実データは iPhone 側の
+	     FirstLaunchStore が主で、Watch 側は将来の利用に備えて同じ Capability を宣言する）。 -->
+	<key>com.apple.developer.ubiquity-kvstore-identifier</key>
+	<string>$(TeamIdentifierPrefix)$(CFBundleIdentifier)</string>
+</dict>
+</plist>

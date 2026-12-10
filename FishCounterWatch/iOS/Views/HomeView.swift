@@ -50,7 +50,8 @@ struct HomeView: View {
     private var mirrorCard: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("進行中の釣行")
-                .font(.system(size: 15, weight: .bold))
+                .font(PhoneType.cardTitle)
+                .tracking(PhoneType.cardTitleTracking)
                 .foregroundStyle(PhonePalette.text)
 
             if let trip = model.activeTrip {
@@ -89,7 +90,8 @@ struct HomeView: View {
                     .foregroundStyle(PhonePalette.accent)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text("\(currentCount)")
-                        .font(.system(size: 44, weight: .black))
+                        .font(PhoneType.heroNumber)
+                        .tracking(PhoneType.heroNumberTracking)
                         .monospacedDigit()
                         .foregroundStyle(PhonePalette.text)
                     Text("匹")
@@ -100,7 +102,8 @@ struct HomeView: View {
             Spacer()
             VStack(alignment: .trailing, spacing: 4) {
                 Text("合計 \(model.totalCount(for: trip)) 匹")
-                    .font(.system(size: 15, weight: .semibold))
+                    .font(PhoneType.totalNumber)
+                    .tracking(PhoneType.totalNumberTracking)
                     .monospacedDigit()
                     .foregroundStyle(PhonePalette.text)
                 TimelineView(.periodic(from: .now, by: 20)) { context in
@@ -179,7 +182,8 @@ struct HomeView: View {
     private var recentCard: some View {
         VStack(alignment: .leading, spacing: 8) {
             Text("最近の釣行")
-                .font(.system(size: 15, weight: .bold))
+                .font(PhoneType.cardTitle)
+                .tracking(PhoneType.cardTitleTracking)
                 .foregroundStyle(PhonePalette.text)
 
             let recent = Array(model.finishedTrips.prefix(3))
@@ -218,7 +222,8 @@ struct HomeView: View {
 
         VStack(alignment: .leading, spacing: 8) {
             Text("今月のまとめ")
-                .font(.system(size: 15, weight: .bold))
+                .font(PhoneType.cardTitle)
+                .tracking(PhoneType.cardTitleTracking)
                 .foregroundStyle(PhonePalette.text)
 
             summaryRow("釣行回数", "\(summary.tripCount) 回")
@@ -237,7 +242,7 @@ struct HomeView: View {
                 .foregroundStyle(PhonePalette.textSub)
             Spacer()
             Text(value)
-                .font(.system(size: 13, weight: .semibold))
+                .font(PhoneType.barValue)
                 .monospacedDigit()
                 .foregroundStyle(PhonePalette.text)
         }
@@ -273,7 +278,8 @@ struct TripRowView: View {
             VStack(alignment: .trailing, spacing: 3) {
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text("\(model.totalCount(for: trip))")
-                        .font(.system(size: 20, weight: .black))
+                        .font(PhoneType.rowNumber)
+                        .tracking(PhoneType.rowNumberTracking)
                         .monospacedDigit()
                         .foregroundStyle(PhonePalette.text)
                     Text("匹")

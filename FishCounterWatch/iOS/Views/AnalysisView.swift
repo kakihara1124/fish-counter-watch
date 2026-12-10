@@ -30,7 +30,7 @@ struct AnalysisView: View {
                         .foregroundStyle(PhonePalette.textSub)
                         .phoneListRow()
                 } header: {
-                    Text("内訳").foregroundStyle(PhonePalette.textSub)
+                    Text("内訳").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
             }
         }
@@ -77,7 +77,7 @@ struct AnalysisView: View {
                 .phoneListRow()
             }
         } header: {
-            Text("内訳").foregroundStyle(PhonePalette.textSub)
+            Text("内訳").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("内訳の分析はプロで使えます。プランの変更は設定タブからできます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -99,22 +99,25 @@ struct AnalysisView: View {
             }
             .phoneListRow()
         } header: {
-            Text("実績（n=釣行 \(summary.tripCount) 回）").foregroundStyle(PhonePalette.textSub)
+            Text("実績（n=釣行 \(summary.tripCount) 回）").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
     private func kpiCell(_ label: String, _ value: String, _ unit: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
-                .font(.system(size: 11))
+                .font(PhoneType.label)
+                .tracking(PhoneType.labelTracking)
                 .foregroundStyle(PhonePalette.textSub)
             HStack(alignment: .firstTextBaseline, spacing: 2) {
                 Text(value)
-                    .font(.system(size: 26, weight: .black))
+                    .font(PhoneType.kpiNumber)
+                    .tracking(PhoneType.kpiNumberTracking)
                     .monospacedDigit()
                     .foregroundStyle(PhonePalette.text)
                 Text(unit)
-                    .font(.system(size: 11))
+                    .font(PhoneType.label)
+                    .tracking(PhoneType.labelTracking)
                     .foregroundStyle(PhonePalette.textSub)
             }
         }
@@ -145,7 +148,7 @@ struct AnalysisView: View {
                 }
             }
         } header: {
-            Text("魚種別（累計・構成比）n=\(summary.totalCount) 匹").foregroundStyle(PhonePalette.textSub)
+            Text("魚種別（累計・構成比）n=\(summary.totalCount) 匹").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -171,7 +174,7 @@ struct AnalysisView: View {
                 }
             }
         } header: {
-            Text("月別推移（総匹数）n=釣行 \(summary.tripCount) 回").foregroundStyle(PhonePalette.textSub)
+            Text("月別推移（総匹数）n=釣行 \(summary.tripCount) 回").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -190,7 +193,7 @@ struct AnalysisView: View {
                 .phoneListRow()
             }
         } header: {
-            Text("時間帯別（ヒット数）n=\(summary.totalCount) 匹").foregroundStyle(PhonePalette.textSub)
+            Text("時間帯別（ヒット数）n=\(summary.totalCount) 匹").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 }
