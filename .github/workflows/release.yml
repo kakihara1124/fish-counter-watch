@@ -99,6 +99,12 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID"
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
             "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
+            # アーカイブは配布用署名に寄せる。自動署名のままだと開発用プロファイル
+            # を作ろうとし、チームに登録デバイスが無いと生成できない
+            # （"Your team has no devices from which to generate a provisioning profile"）。
+            # App Store 配布用プロファイルはデバイス不要なので Distribution で通す。
+            # コマンドライン上書きは iOS / watchOS / Widget 全ターゲットに効く。
+            'CODE_SIGN_IDENTITY=Apple Distribution'
           )
           if [ -n "$ASC_TEAM_ID" ]; then
             ARGS+=("DEVELOPMENT_TEAM=$ASC_TEAM_ID")
