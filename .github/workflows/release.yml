@@ -99,12 +99,14 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID"
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
             "CURRENT_PROJECT_VERSION=$BUILD_NUMBER"
-            # アーカイブは配布用署名に寄せる。自動署名のままだと開発用プロファイル
-            # を作ろうとし、チームに登録デバイスが無いと生成できない
-            # （"Your team has no devices from which to generate a provisioning profile"）。
-            # App Store 配布用プロファイルはデバイス不要なので Distribution で通す。
-            # コマンドライン上書きは iOS / watchOS / Widget 全ターゲットに効く。
-            'CODE_SIGN_IDENTITY=Apple Distribution'
+            # アーカイブ自体は署名なしで作る。自動署名のままアーカイブすると
+            # 開発用プロファイルを作ろうとし、チームに登録デバイスが無いと生成
+            # できない（"Your team has no devices from which to generate a
+            # provisioning profile"）。また CODE_SIGN_IDENTITY を手動指定すると
+            # 自動署名と競合してエラーになる。署名は exportArchive 側
+            # （signingStyle=automatic + -allowProvisioningUpdates）が配布用
+            # プロファイル（デバイス不要）を生成して行うのが CI の定石。
+            'CODE_SIGNING_ALLOWED=NO'
           )
           if [ -n "$ASC_TEAM_ID" ]; then
             ARGS+=("DEVELOPMENT_TEAM=$ASC_TEAM_ID")
