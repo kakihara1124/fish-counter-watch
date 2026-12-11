@@ -183,42 +183,6 @@ jobs:
           print(f"Target build: version={build_version} id={btarget['id']}")
           PYEOF
 
-      - name: Assign build to beta group (POST relationships/builds)
-        run: |
-          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
-          GROUP_ID=$(cat "$RUNNER_TEMP/group_id.txt")
-          BUILD_ID=$(cat "$RUNNER_TEMP/build_id.txt")
-          cat > "$RUNNER_TEMP/post_body.json" <<EOF
-          {"data":[{"type":"builds","id":"$BUILD_ID"}]}
-          EOF
-          HTTP=$(curl -s -o "$RUNNER_TEMP/post_resp.json" -w "%{http_code}" \
-            -X POST "https://api.appstoreconnect.apple.com/v1/betaGroups/$GROUP_ID/relationships/builds" \
-            -H "Authorization: Bearer $TOKEN" \
-            -H "Content-Type: application/json" \
-            -d @"$RUNNER_TEMP/post_body.json")
-          echo "POST /v1/betaGroups/{id}/relationships/builds -> HTTP $HTTP"
-          if [ -s "$RUNNER_TEMP/post_resp.json" ]; then
-            python3 - <<'PYEOF'
-          import json, os
-          try:
-              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "post_resp.json")))
-          except Exception:
-              print("(response body was not JSON)")
-          else:
-              if data.get("errors"):
-                  for e in data["errors"]:
-                      print(f"API error: status={e.get('status')} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}")
-              else:
-                  print("(response body had no errors)")
-          PYEOF
-          fi
-          # 204 No Content が成功。その他は失敗として扱う
-          if [ "$HTTP" != "204" ]; then
-            echo "::error::ビルドの割り当てに失敗しました (HTTP $HTTP)"
-            exit 1
-          fi
-          echo "Build assigned to group."
-
       - name: Set hasAccessToAllBuilds=true (PATCH betaGroups, best effort)
         continue-on-error: true
         run: |
@@ -247,6 +211,48 @@ jobs:
                   attrs = (data.get("data") or {}).get("attributes") or {}
                   print(f"Group after PATCH: hasAccessToAllBuilds={attrs.get('hasAccessToAllBuilds')}")
           PYEOF
+
+      # 内部グループへのビルド直接割り当ては ASC API 仕様で 422 (ENTITY_UNPROCESSABLE)
+      # になることが判明しているため、このステップはベストエフォート（失敗しても続行）。
+      # 内部グループのビルドアクセスは hasAccessToAllBuilds=true で担保され、
+      # 最終判定は Verify ステップで行う。
+      - name: Assign build to beta group (POST relationships/builds, best effort for internal groups)
+        continue-on-error: true
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          GROUP_ID=$(cat "$RUNNER_TEMP/group_id.txt")
+          BUILD_ID=$(cat "$RUNNER_TEMP/build_id.txt")
+          cat > "$RUNNER_TEMP/post_body.json" <<EOF
+          {"data":[{"type":"builds","id":"$BUILD_ID"}]}
+          EOF
+          HTTP=$(curl -s -o "$RUNNER_TEMP/post_resp.json" -w "%{http_code}" \
+            -X POST "https://api.appstoreconnect.apple.com/v1/betaGroups/$GROUP_ID/relationships/builds" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d @"$RUNNER_TEMP/post_body.json")
+          echo "POST /v1/betaGroups/{id}/relationships/builds -> HTTP $HTTP"
+          if [ -s "$RUNNER_TEMP/post_resp.json" ]; then
+            python3 - <<'PYEOF'
+          import json, os
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "post_resp.json")))
+          except Exception:
+              print("(response body was not JSON)")
+          else:
+              if data.get("errors"):
+                  for e in data["errors"]:
+                      print(f"API error: status={e.get('status')} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}")
+              else:
+                  print("(response body had no errors)")
+          PYEOF
+          fi
+          # 204 No Content が成功。内部グループでは 422 が仕様どおりの応答のため、
+          # ここでは成否を記録するだけにし、最終判定は Verify ステップに委ねる。
+          if [ "$HTTP" = "204" ]; then
+            echo "Build assigned to group."
+          else
+            echo "POST did not assign the build (HTTP $HTTP). For internal groups this is expected; access is governed by hasAccessToAllBuilds."
+          fi
 
       - name: Verify builds in beta group
         run: |
