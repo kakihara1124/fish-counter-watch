@@ -245,7 +245,7 @@ final class WatchSessionModel {
         let defaults = UserDefaults.standard
         if let id = lastUsedSpeciesID(),
            let species = try? repository.speciesIncludingDeleted(id: id),
-           species?.isLogicallyDeleted == true {
+           species.isLogicallyDeleted {
             defaults.removeObject(forKey: "watch.lastSpeciesID")
             if selectedSpeciesID == id {
                 selectedSpeciesID = nil

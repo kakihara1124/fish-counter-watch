@@ -29,7 +29,7 @@ final class DataExportTests: XCTestCase {
         let trip = try repository.startTrip(
             kind: .boat, latitude: 35.4311, longitude: 139.6811,
             timeZoneID: "Asia/Tokyo",
-            startedAt: Date(timeIntervalSince1970: 1_733_270_400), // 2024-12-03 09:00 JST 相当の基準
+            startedAt: Date(timeIntervalSince1970: 1_733_270_400), // 2024-12-04 09:00 JST 相当の基準
             currentSpeciesID: sawara.id
         )
         _ = try repository.assignPlace(placeID: place.id, toTrip: trip.id)
@@ -173,7 +173,7 @@ final class DataExportTests: XCTestCase {
         let sawara = try repository.addSpecies(name: "サワラ")
         let trip = try repository.startTrip(
             kind: .boat, timeZoneID: "Asia/Tokyo",
-            startedAt: Date(timeIntervalSince1970: 1_733_270_400), // 2024-12-03 09:00 JST
+            startedAt: Date(timeIntervalSince1970: 1_733_184_000), // 2024-12-03 09:00 JST
             currentSpeciesID: sawara.id
         )
         try repository.addHit(
