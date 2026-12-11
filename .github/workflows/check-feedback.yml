@@ -1,0 +1,222 @@
+name: Check TestFlight Feedback
+
+# 手動実行専用。App Store Connect API で TestFlight フィードバック
+# （スクリーンショット付き / クラッシュ付き）を読み取るだけ。
+# 変更操作は一切しない（GET のみ）。
+# 前提: GitHub Secrets に ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 が登録されていること。
+# JWT と秘密鍵の値はログに出力しない。
+on:
+  workflow_dispatch:
+
+jobs:
+  check-feedback:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: com.kakihara1124.fishcounterwatch
+    steps:
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Generate App Store Connect API JWT (ES256)
+        run: |
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          python3 - "$KEY_FILE" "$RUNNER_TEMP/token.txt" <<'PYEOF'
+          import base64, json, os, subprocess, sys
+
+          key_path, token_path = sys.argv[1], sys.argv[2]
+          tmp = os.environ["RUNNER_TEMP"]
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+          import time
+          header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
+          now = int(time.time())
+          payload = {
+              "iss": os.environ["ASC_ISSUER_ID"],
+              "iat": now,
+              "exp": now + 1200,
+              "aud": "appstoreconnect-v1",
+          }
+          signing_input = (
+              b64url(json.dumps(header, separators=(",", ":")).encode())
+              + "."
+              + b64url(json.dumps(payload, separators=(",", ":")).encode())
+          ).encode()
+
+          si_path = os.path.join(tmp, "signing_input.txt")
+          sig_path = os.path.join(tmp, "sig.der")
+          with open(si_path, "wb") as f:
+              f.write(signing_input)
+          # openssl で ES256 署名（ECDSA 署名は DER 形式で返る）
+          subprocess.run(
+              ["openssl", "dgst", "-sha256", "-sign", key_path, "-out", sig_path, si_path],
+              check=True,
+          )
+          der = open(sig_path, "rb").read()
+
+          # DER SEQUENCE { INTEGER r, INTEGER s } -> raw R||S（各32バイト）に変換
+          def read_len(buf, i):
+              b = buf[i]
+              if b < 0x80:
+                  return b, i + 1
+              n = b & 0x7F
+              return int.from_bytes(buf[i + 1 : i + 1 + n], "big"), i + 1 + n
+
+          assert der[0] == 0x30, "unexpected signature format"
+          _, idx = read_len(der, 1)
+          vals = []
+          for _ in range(2):
+              assert der[idx] == 0x02, "unexpected signature format"
+              ln, j = read_len(der, idx + 1)
+              v = der[j : j + ln].lstrip(b"\x00")
+              vals.append(v.rjust(32, b"\x00"))
+              idx = j + ln
+          raw_sig = vals[0] + vals[1]
+
+          token = signing_input.decode() + "." + b64url(raw_sig)
+          with open(token_path, "w") as f:
+              f.write(token)
+          os.chmod(token_path, 0o600)
+          print("JWT generated (value not shown)")
+          PYEOF
+
+      - name: Fetch app ID
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          curl -s -G "https://api.appstoreconnect.apple.com/v1/apps" \
+            --data-urlencode "filter[bundleId]=$BUNDLE_ID" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/apps.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "apps.json")))
+          if data.get("errors"):
+              for e in data["errors"]:
+                  print(f"API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          apps = data.get("data", [])
+          if not apps:
+              print("No app found for the bundleId")
+              sys.exit(1)
+          app = apps[0]
+          print(f"App: name={app['attributes'].get('name')} bundleId={app['attributes'].get('bundleId')} id={app['id']}")
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "app_id.txt"), "w") as f:
+              f.write(app["id"])
+          PYEOF
+
+      - name: Fetch TestFlight feedback (screenshot + crash)
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, sys, urllib.error, urllib.parse, urllib.request
+          from datetime import datetime, timedelta, timezone
+
+          tmp = os.environ["RUNNER_TEMP"]
+          token = open(os.path.join(tmp, "token.txt")).read().strip()
+          app_id = open(os.path.join(tmp, "app_id.txt")).read().strip()
+          JST = timezone(timedelta(hours=9))
+          BASE = "https://api.appstoreconnect.apple.com"
+
+          def get(path, params):
+              qs = urllib.parse.urlencode(params)
+              url = f"{BASE}{path}?{qs}"
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return json.load(r), r.status
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode("utf-8", "replace")
+                  try:
+                      return json.loads(body), e.code
+                  except Exception:
+                      return {"errors": [{"status": str(e.code), "title": body[:300]}]}, e.code
+
+          def show_errors(data):
+              for e in data.get("errors", []):
+                  print(f"  API error: status={e.get('status')} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}")
+
+          def fetch(kind):
+              # 1) filter[app] 形式
+              data, status = get(f"/v1/{kind}", {
+                  "filter[app]": app_id, "include": "build",
+                  "sort": "-createdDate", "limit": "10",
+              })
+              if not data.get("errors"):
+                  return data, "filter"
+              print(f"  filter[app] form failed (HTTP {status}):")
+              show_errors(data)
+              # 2) リレーション形式 /v1/apps/{id}/<kind>
+              data, status = get(f"/v1/apps/{app_id}/{kind}", {
+                  "include": "build", "sort": "-createdDate", "limit": "10",
+              })
+              if not data.get("errors"):
+                  return data, "relation"
+              print(f"  relation form failed (HTTP {status}):")
+              show_errors(data)
+              # 3) sort なしのリレーション形式
+              data, status = get(f"/v1/apps/{app_id}/{kind}", {
+                  "include": "build", "limit": "10",
+              })
+              if not data.get("errors"):
+                  return data, "relation-nosort"
+              print(f"  relation-nosort form failed (HTTP {status}):")
+              show_errors(data)
+              return None, None
+
+          def to_jst(s):
+              if not s:
+                  return "(no date)"
+              try:
+                  dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+                  return dt.astimezone(JST).strftime("%Y-%m-%d %H:%M:%S JST")
+              except Exception:
+                  return s
+
+          def report(kind, label):
+              print(f"===== {label} ({kind}) =====")
+              data, form = fetch(kind)
+              if data is None:
+                  print("  FETCH FAILED")
+                  return
+              print(f"  (fetched via: {form})")
+              builds = {}
+              for inc in data.get("included", []):
+                  if inc.get("type") == "builds":
+                      builds[inc["id"]] = inc.get("attributes", {}).get("version")
+              items = data.get("data", [])
+              print(f"  count: {len(items)}")
+              for it in items:
+                  a = it.get("attributes", {})
+                  rel = it.get("relationships", {}).get("build", {}).get("data") or {}
+                  bver = builds.get(rel.get("id"), "?")
+                  print(f"  ---")
+                  print(f"  created: {to_jst(a.get('createdDate'))} (raw: {a.get('createdDate')})")
+                  print(f"  build: {bver}")
+                  print(f"  device: {a.get('deviceModel')} / os: {a.get('osVersion')} / locale: {a.get('locale')}")
+                  comment = a.get("comment")
+                  print(f"  comment: {comment if comment else '(none)'}")
+              print()
+
+          report("betaFeedbackScreenshotSubmissions", "Screenshot feedback")
+          report("betaFeedbackCrashSubmissions", "Crash feedback")
+          PYEOF
+
+      - name: Cleanup key and token
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/token.txt" "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signing_input.txt"
