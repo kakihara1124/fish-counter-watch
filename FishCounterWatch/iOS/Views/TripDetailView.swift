@@ -521,8 +521,13 @@ struct TripDetailView: View {
         let hourly: [(time: Date, level: Int)] = day.hourlyLevelsCm.enumerated().map {
             (time: dayStart.addingTimeInterval(Double($0.offset) * 3600), level: $0.element)
         }
-        let hits = model.validHits(for: trip.id).filter {
-            $0.occurredAt >= dayStart && $0.occurredAt < dayStart.addingTimeInterval(24 * 3600)
+        // 注: [Hit].filter の末尾クロージャは SwiftData の Predicate 版
+        // オーバーロードに解決されてしまうため、明示ループで絞り込む。
+        var hits: [Hit] = []
+        for hit in model.validHits(for: trip.id)
+        where hit.occurredAt >= dayStart
+            && hit.occurredAt < dayStart.addingTimeInterval(24 * 3600) {
+            hits.append(hit)
         }
         return Group {
             Chart {
