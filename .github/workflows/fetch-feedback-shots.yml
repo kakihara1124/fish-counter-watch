@@ -71,43 +71,25 @@ jobs:
           apps, _ = get(BASE + "/v1/apps?" + urllib.parse.urlencode({"filter[bundleId]": os.environ["BUNDLE_ID"]}))
           app_id = apps["data"][0]["id"]
           print("app_id:", app_id)
-          subs, status = get(f"{BASE}/v1/apps/{app_id}/betaFeedbackScreenshotSubmissions?" + urllib.parse.urlencode({"include": "build,screenshots", "limit": "20"}))
+          subs, status = get(f"{BASE}/v1/apps/{app_id}/betaFeedbackScreenshotSubmissions?" + urllib.parse.urlencode({"include": "build", "limit": "20"}))
           print("submissions status:", status)
           if subs.get("errors"):
               print(json.dumps(subs["errors"], ensure_ascii=False)[:1000])
-          # index included resources
-          shots_by_id = {}
-          for inc in subs.get("included", []):
-              print("included:", inc.get("type"), json.dumps(inc.get("attributes", {}), ensure_ascii=False)[:600])
-              if inc.get("type") == "betaFeedbackScreenshots":
-                  shots_by_id[inc["id"]] = inc
-          for it in subs.get("data", []):
+          for idx, it in enumerate(subs.get("data", [])):
               a = it.get("attributes", {})
-              print("SUBMISSION", it["id"], a.get("createdDate"), "comment:", a.get("comment"))
-              rel = it.get("relationships", {}).get("screenshots", {}).get("data") or []
-              for r in rel:
-                  sid = r["id"]
-                  res = shots_by_id.get(sid, {})
-                  attrs = res.get("attributes", {})
-                  print("  screenshot", sid, json.dumps(attrs, ensure_ascii=False)[:800])
-                  # try common URL locations
-                  url = None
-                  for k in ("url", "imageUrl", "downloadUrl", "href"):
-                      if isinstance(attrs.get(k), str) and attrs[k].startswith("http"):
-                          url = attrs[k]; break
-                  if url is None:
-                      # fetch the resource itself; some APIs expose file URL via links/attributes on GET
-                      one, st = get(f"{BASE}/v1/betaFeedbackScreenshots/{sid}")
-                      print("  GET one status:", st, json.dumps(one, ensure_ascii=False)[:800])
-                      oa = (one.get("data") or {}).get("attributes", {})
-                      for k in ("url", "imageUrl", "downloadUrl", "href"):
-                          if isinstance(oa.get(k), str) and oa[k].startswith("http"):
-                              url = oa[k]; break
+              print("SUBMISSION", idx, it["id"], a.get("createdDate"), "comment:", a.get("comment"))
+              # screenshots は属性（{url, width, height} の配列）
+              for j, shot in enumerate(a.get("screenshots") or []):
+                  print("  screenshot attr:", json.dumps(shot, ensure_ascii=False)[:400])
+                  url = shot.get("url") if isinstance(shot, dict) else None
                   if url:
-                      fn = f"shots/{it['id'][:8]}_{sid[:8]}.png"
+                      fn = f"shots/sub{idx}_{j}.png"
                       try:
-                          urllib.request.urlretrieve(url, fn)
-                          print("  downloaded:", fn, os.path.getsize(fn))
+                          req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+                          with urllib.request.urlopen(req) as r:
+                              content = r.read()
+                          open(fn, "wb").write(content)
+                          print("  downloaded:", fn, len(content))
                       except Exception as ex:
                           print("  download failed:", ex)
           PYEOF
