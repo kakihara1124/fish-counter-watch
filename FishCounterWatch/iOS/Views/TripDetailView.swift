@@ -525,8 +525,8 @@ struct TripDetailView: View {
         // オーバーロードに解決されてしまうため、明示ループで絞り込む。
         var hits: [Hit] = []
         for hit in model.validHits(for: trip.id)
-        where hit.occurredAt >= dayStart
-            && hit.occurredAt < dayStart.addingTimeInterval(24 * 3600) {
+        where hit.caughtAt >= dayStart
+            && hit.caughtAt < dayStart.addingTimeInterval(24 * 3600) {
             hits.append(hit)
         }
         return Group {
@@ -546,9 +546,9 @@ struct TripDetailView: View {
                 }
                 ForEach(hits, id: \.id) { hit in
                     PointMark(
-                        x: .value("ヒット", hit.occurredAt),
+                        x: .value("ヒット", hit.caughtAt),
                         y: .value("潮位", Self.interpolatedLevel(
-                            at: hit.occurredAt, hourlyLevelsCm: day.hourlyLevelsCm,
+                            at: hit.caughtAt, hourlyLevelsCm: day.hourlyLevelsCm,
                             dayStart: dayStart))
                     )
                     .foregroundStyle(Color(fcHex: 0xFFB02E))
