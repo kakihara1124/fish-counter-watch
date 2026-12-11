@@ -1,0 +1,282 @@
+name: Assign Build to Beta Group
+
+# 手動実行専用。App Store Connect API で、内部ベータグループ「自分用」に
+# 指定ビルドを割り当て、hasAccessToAllBuilds=true を設定する（書き込みあり）。
+# 前提: GitHub Secrets に ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 が登録されていること。
+# JWT と秘密鍵の値はログに出力しない。
+on:
+  workflow_dispatch:
+    inputs:
+      group_name:
+        description: "対象の内部ベータグループ名"
+        required: true
+        default: "自分用"
+      build_version:
+        description: "割り当てるビルド番号（version）"
+        required: true
+        default: "108"
+
+jobs:
+  assign-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: com.kakihara1124.fishcounterwatch
+      GROUP_NAME: ${{ inputs.group_name }}
+      BUILD_VERSION: ${{ inputs.build_version }}
+    steps:
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Generate App Store Connect API JWT (ES256)
+        run: |
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          python3 - "$KEY_FILE" "$RUNNER_TEMP/token.txt" <<'PYEOF'
+          import base64, json, os, subprocess, sys
+
+          key_path, token_path = sys.argv[1], sys.argv[2]
+          tmp = os.environ["RUNNER_TEMP"]
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+          import time
+          header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
+          now = int(time.time())
+          payload = {
+              "iss": os.environ["ASC_ISSUER_ID"],
+              "iat": now,
+              "exp": now + 1200,
+              "aud": "appstoreconnect-v1",
+          }
+          signing_input = (
+              b64url(json.dumps(header, separators=(",", ":")).encode())
+              + "."
+              + b64url(json.dumps(payload, separators=(",", ":")).encode())
+          ).encode()
+
+          si_path = os.path.join(tmp, "signing_input.txt")
+          sig_path = os.path.join(tmp, "sig.der")
+          with open(si_path, "wb") as f:
+              f.write(signing_input)
+          # openssl で ES256 署名（ECDSA 署名は DER 形式で返る）
+          subprocess.run(
+              ["openssl", "dgst", "-sha256", "-sign", key_path, "-out", sig_path, si_path],
+              check=True,
+          )
+          der = open(sig_path, "rb").read()
+
+          # DER SEQUENCE { INTEGER r, INTEGER s } -> raw R||S（各32バイト）に変換
+          def read_len(buf, i):
+              b = buf[i]
+              if b < 0x80:
+                  return b, i + 1
+              n = b & 0x7F
+              return int.from_bytes(buf[i + 1 : i + 1 + n], "big"), i + 1 + n
+
+          assert der[0] == 0x30, "unexpected signature format"
+          _, idx = read_len(der, 1)
+          vals = []
+          for _ in range(2):
+              assert der[idx] == 0x02, "unexpected signature format"
+              ln, j = read_len(der, idx + 1)
+              v = der[j : j + ln].lstrip(b"\x00")
+              vals.append(v.rjust(32, b"\x00"))
+              idx = j + ln
+          raw_sig = vals[0] + vals[1]
+
+          token = signing_input.decode() + "." + b64url(raw_sig)
+          with open(token_path, "w") as f:
+              f.write(token)
+          os.chmod(token_path, 0o600)
+          print("JWT generated (value not shown)")
+          PYEOF
+
+      - name: Fetch app ID
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          curl -s -G "https://api.appstoreconnect.apple.com/v1/apps" \
+            --data-urlencode "filter[bundleId]=$BUNDLE_ID" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/apps.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "apps.json")))
+          if data.get("errors"):
+              for e in data["errors"]:
+                  print(f"API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          apps = data.get("data", [])
+          if not apps:
+              print("No app found for the bundleId")
+              sys.exit(1)
+          app = apps[0]
+          print(f"App: name={app['attributes'].get('name')} bundleId={app['attributes'].get('bundleId')} id={app['id']}")
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "app_id.txt"), "w") as f:
+              f.write(app["id"])
+          PYEOF
+
+      - name: Find internal beta group and build
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          APP_ID=$(cat "$RUNNER_TEMP/app_id.txt")
+          curl -s "https://api.appstoreconnect.apple.com/v1/apps/$APP_ID/betaGroups?limit=200" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/groups.json"
+          curl -s "https://api.appstoreconnect.apple.com/v1/apps/$APP_ID/builds?limit=200" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/builds.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          tmp = os.environ["RUNNER_TEMP"]
+          group_name = os.environ["GROUP_NAME"]
+          build_version = os.environ["BUILD_VERSION"]
+
+          groups = json.load(open(os.path.join(tmp, "groups.json")))
+          if groups.get("errors"):
+              for e in groups["errors"]:
+                  print(f"betaGroups API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          target = None
+          for g in groups.get("data", []):
+              a = g["attributes"]
+              print(f"Group: name={a.get('name')} isInternalGroup={a.get('isInternalGroup')} hasAccessToAllBuilds={a.get('hasAccessToAllBuilds')} id={g['id']}")
+              if a.get("name") == group_name and a.get("isInternalGroup") is True:
+                  target = g
+          if not target:
+              print(f"Internal beta group not found: {group_name}")
+              sys.exit(1)
+          with open(os.path.join(tmp, "group_id.txt"), "w") as f:
+              f.write(target["id"])
+          print(f"Target group: name={group_name} id={target['id']}")
+
+          builds = json.load(open(os.path.join(tmp, "builds.json")))
+          if builds.get("errors"):
+              for e in builds["errors"]:
+                  print(f"builds API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          btarget = None
+          for b in builds.get("data", []):
+              a = b["attributes"]
+              print(f"Build: version={a.get('version')} processingState={a.get('processingState')} id={b['id']}")
+              if a.get("version") == build_version:
+                  btarget = b
+          if not btarget:
+              print(f"Build not found: version={build_version}")
+              sys.exit(1)
+          with open(os.path.join(tmp, "build_id.txt"), "w") as f:
+              f.write(btarget["id"])
+          print(f"Target build: version={build_version} id={btarget['id']}")
+          PYEOF
+
+      - name: Assign build to beta group (POST relationships/builds)
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          GROUP_ID=$(cat "$RUNNER_TEMP/group_id.txt")
+          BUILD_ID=$(cat "$RUNNER_TEMP/build_id.txt")
+          cat > "$RUNNER_TEMP/post_body.json" <<EOF
+          {"data":[{"type":"builds","id":"$BUILD_ID"}]}
+          EOF
+          HTTP=$(curl -s -o "$RUNNER_TEMP/post_resp.json" -w "%{http_code}" \
+            -X POST "https://api.appstoreconnect.apple.com/v1/betaGroups/$GROUP_ID/relationships/builds" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d @"$RUNNER_TEMP/post_body.json")
+          echo "POST /v1/betaGroups/{id}/relationships/builds -> HTTP $HTTP"
+          if [ -s "$RUNNER_TEMP/post_resp.json" ]; then
+            python3 - <<'PYEOF'
+          import json, os
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "post_resp.json")))
+          except Exception:
+              print("(response body was not JSON)")
+          else:
+              if data.get("errors"):
+                  for e in data["errors"]:
+                      print(f"API error: status={e.get('status')} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}")
+              else:
+                  print("(response body had no errors)")
+          PYEOF
+          fi
+          # 204 No Content が成功。その他は失敗として扱う
+          if [ "$HTTP" != "204" ]; then
+            echo "::error::ビルドの割り当てに失敗しました (HTTP $HTTP)"
+            exit 1
+          fi
+          echo "Build assigned to group."
+
+      - name: Set hasAccessToAllBuilds=true (PATCH betaGroups, best effort)
+        continue-on-error: true
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          GROUP_ID=$(cat "$RUNNER_TEMP/group_id.txt")
+          cat > "$RUNNER_TEMP/patch_body.json" <<EOF
+          {"data":{"type":"betaGroups","id":"$GROUP_ID","attributes":{"hasAccessToAllBuilds":true}}}
+          EOF
+          HTTP=$(curl -s -o "$RUNNER_TEMP/patch_resp.json" -w "%{http_code}" \
+            -X PATCH "https://api.appstoreconnect.apple.com/v1/betaGroups/$GROUP_ID" \
+            -H "Authorization: Bearer $TOKEN" \
+            -H "Content-Type: application/json" \
+            -d @"$RUNNER_TEMP/patch_body.json")
+          echo "PATCH /v1/betaGroups/{id} (hasAccessToAllBuilds=true) -> HTTP $HTTP"
+          python3 - <<'PYEOF'
+          import json, os
+          try:
+              data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "patch_resp.json")))
+          except Exception:
+              print("(response body was not JSON)")
+          else:
+              if data.get("errors"):
+                  for e in data["errors"]:
+                      print(f"API error: status={e.get('status')} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}")
+              else:
+                  attrs = (data.get("data") or {}).get("attributes") or {}
+                  print(f"Group after PATCH: hasAccessToAllBuilds={attrs.get('hasAccessToAllBuilds')}")
+          PYEOF
+
+      - name: Verify builds in beta group
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          GROUP_ID=$(cat "$RUNNER_TEMP/group_id.txt")
+          curl -s "https://api.appstoreconnect.apple.com/v1/betaGroups/$GROUP_ID/builds?limit=200" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/group_builds.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          tmp = os.environ["RUNNER_TEMP"]
+          build_version = os.environ["BUILD_VERSION"]
+          data = json.load(open(os.path.join(tmp, "group_builds.json")))
+          if data.get("errors"):
+              for e in data["errors"]:
+                  print(f"API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          versions = []
+          for b in data.get("data", []):
+              v = b["attributes"].get("version")
+              versions.append(v)
+              print(f"Group build: version={v} processingState={b['attributes'].get('processingState')} id={b['id']}")
+          if build_version in versions:
+              print(f"VERIFIED: build {build_version} is assigned to the group.")
+          else:
+              print(f"NOT VERIFIED: build {build_version} not found in group builds: {versions}")
+              sys.exit(1)
+          PYEOF
+
+      - name: Cleanup key and token
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/token.txt" "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signing_input.txt"
