@@ -12,6 +12,11 @@ on:
         required: false
         default: ""
         type: string
+      export_only:
+        description: "true ならアップロードせず、署名付き IPA の生成までで止める（署名まわりの検証用）"
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   upload-testflight:
@@ -61,15 +66,21 @@ jobs:
           echo "BUILD_NUMBER=$(( ${{ github.run_number }} + 100 ))" >> "$GITHUB_ENV"
 
       - name: Generate ExportOptions.plist
+        env:
+          EXPORT_ONLY: ${{ inputs.export_only }}
         run: |
           mkdir -p build
+          # export_only=true のときは destination=export（ローカルに IPA を出すだけ）。
+          # アップロード先のアプリレコードが ASC に無い段階でも、配布署名と
+          # プロファイル生成までを通しで検証できる。
+          if [ "$EXPORT_ONLY" = "true" ]; then DEST="export"; else DEST="upload"; fi
           {
             echo '<?xml version="1.0" encoding="UTF-8"?>'
             echo '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">'
             echo '<plist version="1.0">'
             echo '<dict>'
             echo '  <key>method</key><string>app-store-connect</string>'
-            echo '  <key>destination</key><string>upload</string>'
+            echo "  <key>destination</key><string>${DEST}</string>"
             echo '  <key>signingStyle</key><string>automatic</string>'
             echo '  <key>manageAppVersionAndBuildNumber</key><false/>'
             echo '  <key>stripSwiftSymbols</key><true/>'
@@ -128,8 +139,16 @@ jobs:
             -authenticationKeyID "$ASC_KEY_ID" \
             -authenticationKeyIssuerID "$ASC_ISSUER_ID"
 
+      - name: Upload exported IPA (export_only verification)
+        if: ${{ inputs.export_only }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: exported-ipa
+          path: build/upload/*.ipa
+          if-no-files-found: error
+
       - name: Next steps
-        if: success()
+        if: ${{ success() && !inputs.export_only }}
         run: |
           echo "アップロードが完了しました（ビルド番号: $BUILD_NUMBER）。"
           echo "App Store Connect でビルドの処理が終わるまで数分〜数十分かかります。"
