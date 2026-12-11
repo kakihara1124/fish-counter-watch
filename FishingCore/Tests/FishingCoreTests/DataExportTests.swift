@@ -178,7 +178,11 @@ final class DataExportTests: XCTestCase {
         )
         try repository.addHit(
             tripID: trip.id, speciesID: sawara.id,
-            caughtAt: Date(timeIntervalSince1970: 1_733_270_400 + 90_000) // 2024-12-04 10:00 JST
+            // startedAt と同じ基準（1_733_184_000 = 2024-12-03 09:00 JST）から
+            // +90,000 秒（25 時間）= 2024-12-04 10:00 JST。
+            // 基準定数を startedAt と揃えること。旧値 1_733_270_400 は
+            // 2024-12-04 09:00 JST で、+25 時間すると 12-05 になってしまう。
+            caughtAt: Date(timeIntervalSince1970: 1_733_184_000 + 90_000)
         )
         let csv = DataExport.csv(
             trips: try repository.allTrips(),
@@ -186,7 +190,8 @@ final class DataExportTests: XCTestCase {
             speciesName: { _ in "サワラ" },
             placeName: { _ in nil }
         )
-        XCTAssertTrue(csv.contains("2024-12-04T10:00:00"))
+        XCTAssertTrue(csv.contains("2024-12-04T10:00:00"),
+                      "実際のCSV: \(csv)")
     }
 
     func testJSONIncludesTideSnapshotTimestampsAndSpeciesOrigin() throws {
