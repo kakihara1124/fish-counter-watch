@@ -45,7 +45,7 @@ struct W1StartView: View {
             // 魚種がまだ届いていないときの案内（レビュー 中-4）。
             // 理由と次のアクションを最小限の文言で出す。
             if session.candidates.isEmpty {
-                Text("iPhoneでアプリを開くと魚種が届きます")
+                Text("iPhoneの設定から魚種を追加してください")
                     .font(.system(size: 11))
                     .foregroundStyle(palette.textSub)
                     .multilineTextAlignment(.center)
@@ -115,21 +115,27 @@ struct W1StartView: View {
         // アイコンは「押すと移る先」ではなく「いまの状態」を出す:
         // 夜間中は月、通常時は太陽ではなく月への切替導線として月を出すと
         // 意味が逆になるため、夜間=月（赤）／通常=太陽（緑）で状態表示し、
-        // タップで反転する。
-        Button {
-            session.toggleNightMode()
-        } label: {
-            Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
-                .font(.system(size: 13, weight: .bold))
-                .foregroundStyle(session.isNight ? palette.accent : palette.actionBright)
-                .frame(width: 30, height: 30)
-                .background(palette.surface, in: Circle())
+        // タップで反転する。長押しで上書きを解除し iPhone 設定に戻す。
+        // 夜間モードが使えないプランではボタン自体を出さない（レビュー 中）。
+        if session.canUseNightMode {
+            Button {
+                session.toggleNightMode()
+            } label: {
+                Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(session.isNight ? palette.accent : palette.actionBright)
+                    .frame(width: 30, height: 30)
+                    .background(palette.surface, in: Circle())
+            }
+            .buttonStyle(.plain)
+            .onLongPressGesture {
+                session.clearNightOverride()
+            }
+            .padding(.top, 2)
+            .padding(.trailing, 10)
+            .accessibilityLabel(session.isNight ? "夜間モードを解除" : "夜間モードにする")
+            .accessibilityIdentifier("night-mode-toggle")
         }
-        .buttonStyle(.plain)
-        .padding(.top, 2)
-        .padding(.trailing, 10)
-        .accessibilityLabel(session.isNight ? "夜間モードを解除" : "夜間モードにする")
-        .accessibilityIdentifier("night-mode-toggle")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())

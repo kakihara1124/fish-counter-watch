@@ -63,7 +63,9 @@ struct TripDetailView: View {
         .navigationTitle("釣行詳細")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { initializeStates() }
-        .task(id: tripID) { await loadTideIfNeeded() }
+        .task(id: "\(tripID.uuidString)-\(model.entitlement.plan)") {
+            await loadTideIfNeeded()
+        }
         .sheet(isPresented: sizeEditPresented) {
             if let hitID = sizeEditHitID,
                let hit = model.validHits(for: tripID).first(where: { $0.id == hitID }) {
@@ -529,7 +531,7 @@ struct TripDetailView: View {
                         x: .value("時刻", point.time),
                         y: .value("潮位", point.level)
                     )
-                    .interpolationMethod(.catmullRom)
+                    .interpolationMethod(.monotone)
                     .foregroundStyle(PhonePalette.accent)
                 }
                 ForEach(day.events, id: \.time) { event in
@@ -612,14 +614,17 @@ struct TripDetailView: View {
             return
         }
         tideStationName = station.name
-        UserDefaults.standard.set(stationID, forKey: TideService.lastStationDefaultsKey)
 
         guard let day = await TideService.tideDay(stationID: stationID, on: trip.startedAt) else {
             tideLoadState = .unavailable("潮データを取得できませんでした（通信環境をご確認ください）")
             return
         }
+        // 「前回使用の観測局」は取得に成功した地点だけを残す（レビュー 小）。
+        UserDefaults.standard.set(stationID, forKey: TideService.lastStationDefaultsKey)
         tideDay = day
-        if trip.tideSnapshot == nil {
+        // スナップショットが無い場合に加え、地点未設定・潮位レベルなしの
+        // 旧形式の場合も後追いで埋める（§4.3。レビュー 小）。
+        if trip.tideSnapshot?.stationID == nil || trip.tideSnapshot?.highTide1LevelCm == nil {
             model.saveTideSnapshot(tripID: trip.id, snapshot: day.tideSnapshot())
         }
         tideLoadState = .loaded

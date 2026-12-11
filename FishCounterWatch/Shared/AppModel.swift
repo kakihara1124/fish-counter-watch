@@ -152,10 +152,16 @@ final class AppModel {
         #if os(iOS)
         let key = "migration.removedUnusedPresets.v1"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
-        _ = try? repository.deleteUnusedPresetSpecies(
-            regionPresetID: SpeciesPresets.japanRegionID
-        )
-        UserDefaults.standard.set(true, forKey: key)
+        // フラグは削除が成功したときだけ立てる（独立レビュー 中 指摘:
+        // 失敗時に立てると二度と再実行されずプリセットが残り続ける）。
+        do {
+            _ = try repository.deleteUnusedPresetSpecies(
+                regionPresetID: SpeciesPresets.japanRegionID
+            )
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            // 次回起動時に再試行する。
+        }
         #endif
     }
 }

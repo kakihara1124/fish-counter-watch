@@ -626,7 +626,12 @@ public final class TripRepository {
     /// 戻り値は今回論理削除した魚種。
     @discardableResult
     public func deleteUnusedPresetSpecies(regionPresetID: String) throws -> [Species] {
-        let usedIDs = Set(try allValidHits().map(\.speciesID))
+        // 「未使用」はヒット実績だけでなく、釣行の現在魚種（本命）としての
+        // 参照も含む（独立レビュー 中 指摘: 進行中釣行の現在魚種を消すと
+        // Watch の候補と現在魚種が不整合になる）。
+        var usedIDs = Set(try allValidHits().map(\.speciesID))
+        let trips = try context.fetch(FetchDescriptor<Trip>()).filter { !$0.isLogicallyDeleted }
+        usedIDs.formUnion(trips.compactMap(\.currentSpeciesID))
         let targets = try context.fetch(FetchDescriptor<Species>()).filter {
             $0.regionPresetID == regionPresetID && !$0.isLogicallyDeleted && !usedIDs.contains($0.id)
         }

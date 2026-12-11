@@ -199,6 +199,20 @@ final class WatchSessionModel {
         refreshNight()
     }
 
+    /// 夜間モードがプランで使えるか（W1 の切替ボタンの表示ゲート。
+    /// 独立レビュー 中 指摘: フリーでは押しても表示が変わらず、上書きだけが
+    /// 残留してしまうため、使えないプランではボタン自体を出さない）。
+    var canUseNightMode: Bool {
+        FeatureGate.canUseNightMode(plan: currentPlan)
+    }
+
+    /// その場上書きを解除し、iPhone 設定（自動／ON／OFF）に従う状態に戻す
+    /// （W1 切替ボタンの長押し。独立レビュー 中 指摘: 解除経路の欠落）。
+    func clearNightOverride() {
+        NightMode.watchOverride = nil
+        refreshNight()
+    }
+
     /// 配信された設定を W1 の初期値・並び順へ反映し直す（復帰時に呼ぶ）。
     /// 設定は iPhone 側でいつ変わるか分からないため、表示の節目で読み直す。
     func refreshDeliveredSettings() {

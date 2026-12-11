@@ -158,11 +158,16 @@ final class TripRepositoryTests: XCTestCase {
         let trip = try repository.startTrip()
         try repository.addHit(tripID: trip.id, speciesID: sawara.id)
 
+        // ホウボウは実績ゼロだが、別の釣行の現在魚種（本命）として参照中。
+        // 現在魚種として使われている魚種は「未使用」に含めない（レビュー 中）。
+        let houbou = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "ホウボウ" })
+        _ = try repository.startTrip(currentSpeciesID: houbou.id)
+
         let removed = try repository.deleteUnusedPresetSpecies(regionPresetID: SpeciesPresets.japanRegionID)
-        XCTAssertEqual(removed.count, 17, "未使用プリセット17種が対象")
+        XCTAssertEqual(removed.count, 16, "未使用プリセット16種が対象（実績あり・現在魚種は除外）")
 
         let remainingNames = Set(try repository.speciesCandidates().map(\.name))
-        XCTAssertEqual(remainingNames, ["サワラ", "自家製魚種"])
+        XCTAssertEqual(remainingNames, ["サワラ", "ホウボウ", "自家製魚種"])
         XCTAssertEqual(try repository.speciesName(id: custom.id), "自家製魚種")
 
         // 冪等: 2回目は対象なし
