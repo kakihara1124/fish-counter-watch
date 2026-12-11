@@ -105,6 +105,8 @@ struct AnalysisView: View {
     }
 
     private func kpiCell(_ label: String, _ value: String, _ unit: String) -> some View {
+        // 箱の中に箱を入れない（E案・原則2）: セルに面色の小カードは付けず、
+        // セクションの面の上に直接置き、下の 1px 罫線だけで区切る。
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(PhoneType.label)
@@ -123,8 +125,12 @@ struct AnalysisView: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(10)
-        .background(PhonePalette.surfaceRaised, in: RoundedRectangle(cornerRadius: 10))
+        .padding(.vertical, 8)
+        .overlay(alignment: .bottom) {
+            Rectangle()
+                .fill(PhonePalette.border)
+                .frame(height: 1)
+        }
     }
 
     // MARK: - 魚種別

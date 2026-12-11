@@ -208,9 +208,15 @@ final class TripRepositoryTests: XCTestCase {
         let result = try repository.reviseJapanPresets()
 
         // 削除対象は旧18種のうち新3種と重なるアジを除いた17種。
-        // 復活・作成はマダイとアオリイカの2種（アジは有効なまま残る）。
+        // 復活・作成はマダイとアオリイカの2種。アジは有効なまま残るが、
+        // 並び順が旧リストの値（1）のため新リスト（0）に正規化され、
+        // restored に含まれる（独立レビュー 中-1）。
         XCTAssertEqual(result.deleted.count, 17)
-        XCTAssertEqual(Set(result.restored.map(\.name)), ["マダイ", "アオリイカ"])
+        XCTAssertEqual(Set(result.restored.map(\.name)), ["アジ", "マダイ", "アオリイカ"])
+        let presetOrders = try repository.speciesCandidates()
+            .filter { $0.regionPresetID == SpeciesPresets.japanRegionID }
+            .map(\.sortOrder)
+        XCTAssertEqual(Set(presetOrders), [0, 1, 2], "プリセットの並び順が重複しないこと")
         let deletedNames = Set(result.deleted.map(\.name))
         XCTAssertTrue(deletedNames.contains("カワハギ"))
         XCTAssertTrue(deletedNames.contains("サワラ"))
@@ -264,6 +270,33 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(candidates.first { $0.name == "マダイ" }?.id, customMadai.id)
         XCTAssertFalse(result.restored.contains { $0.name == "マダイ" })
         XCTAssertEqual(Set(candidates.map(\.name)), ["アジ", "マダイ", "アオリイカ"])
+    }
+
+    /// ユーザーが自分で追加した魚種は、旧プリセットと同名でも消えない
+    /// （名前一致だけで消す事故の防止。独立レビュー 中-2）。
+    func testReviseJapanPresetsKeepsCustomSpeciesNamedLikeLegacyPreset() throws {
+        let customSawara = try repository.addSpecies(name: "サワラ")
+        let customKawahagi = try repository.addSpecies(name: "カワハギ")
+        let trip = try repository.startTrip()
+        try repository.addHit(tripID: trip.id, speciesID: customSawara.id)
+
+        let result = try repository.reviseJapanPresets()
+        XCTAssertFalse(result.deleted.contains { $0.id == customSawara.id })
+        XCTAssertFalse(result.deleted.contains { $0.id == customKawahagi.id })
+        let remainingNames = Set(try repository.speciesCandidates().map(\.name))
+        XCTAssertTrue(remainingNames.contains("サワラ"))
+        XCTAssertTrue(remainingNames.contains("カワハギ"))
+    }
+
+    /// 新プリセットと同名のカスタム魚種が論理削除済みだけの場合は、
+    /// ユーザーの削除を尊重して復活も新規作成もしない（独立レビュー 中-2）。
+    func testReviseJapanPresetsDoesNotReviveDeletedCustomSpecies() throws {
+        let customMadai = try repository.addSpecies(name: "マダイ")
+        _ = try repository.deleteSpecies(id: customMadai.id)
+
+        _ = try repository.reviseJapanPresets()
+        XCTAssertNil(try repository.speciesCandidates().first { $0.name == "マダイ" })
+        XCTAssertEqual(try repository.speciesName(id: customMadai.id), "マダイ", "レコード自体は残る")
     }
 
     /// 冪等: 2回目の移行では何も変わらない。

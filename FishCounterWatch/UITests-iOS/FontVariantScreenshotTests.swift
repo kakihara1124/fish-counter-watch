@@ -40,7 +40,7 @@ final class FontVariantScreenshotTests: XCTestCase {
             ]
             app.launch()
             XCTAssertTrue(
-                app.tabBars.firstMatch.waitForExistence(timeout: 20),
+                app.buttons["ホーム"].waitForExistence(timeout: 20),
                 "タブバーが表示されませんでした（案\(shot.variant)）"
             )
             XCTAssertTrue(
@@ -49,7 +49,7 @@ final class FontVariantScreenshotTests: XCTestCase {
             )
             takeScreenshot(app, name: shot.home)
 
-            app.tabBars.buttons["分析"].tap()
+            app.buttons["分析"].tap()
             XCTAssertTrue(
                 app.navigationBars["分析"].waitForExistence(timeout: 15),
                 "分析が表示されませんでした（案\(shot.variant)）"

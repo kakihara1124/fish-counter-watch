@@ -842,6 +842,6 @@ struct ShareReportCard: View {
                 .foregroundStyle(PhonePalette.textSub)
         }
         .padding(16)
-        .background(PhonePalette.surface, in: RoundedRectangle(cornerRadius: 12))
+        .background(PhonePalette.surface, in: RoundedRectangle(cornerRadius: 8))
     }
 }

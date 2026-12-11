@@ -44,7 +44,7 @@ struct SpeciesListView: View {
                             .foregroundStyle(palette.pillText)
                             .padding(.horizontal, 22)
                             .padding(.vertical, 8)
-                            .background(palette.pillFill, in: Capsule())
+                            .background(palette.pillFill, in: RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
                     Spacer()
@@ -97,7 +97,7 @@ struct SpeciesListView: View {
                 }
                 .buttonStyle(.plain)
                 .listRowBackground(
-                    RoundedRectangle(cornerRadius: 999)
+                    RoundedRectangle(cornerRadius: 10)
                         .fill(palette.pillFill)
                 )
             }
@@ -111,10 +111,10 @@ struct SpeciesListView: View {
     /// 行の地。切替モードで「現在の魚種」の行だけ枠と地を変えて示す。
     private func rowBackground(for species: Species, palette: WatchPalette) -> some View {
         let isCurrent = mode == .switching && species.id == session.currentSpeciesID
-        return RoundedRectangle(cornerRadius: 12)
+        return RoundedRectangle(cornerRadius: 8)
             .fill(isCurrent ? palette.surfaceCurrent : palette.surface)
             .overlay(
-                RoundedRectangle(cornerRadius: 12)
+                RoundedRectangle(cornerRadius: 8)
                     .stroke(isCurrent ? palette.actionBright : palette.border, lineWidth: 1.5)
             )
     }

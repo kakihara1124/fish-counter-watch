@@ -2,30 +2,35 @@ import SwiftUI
 
 /// iPhone 画面用のカラーパレット（visual-design-v1「深海の紺×緑」）。
 ///
-/// 値は承認済みプロトタイプ v2 と Watch 側 `WatchPalette`（通常モード）に揃える。
 /// 色は 緑／琥珀／赤 の3系統を基本とし、青は潮関連の表示にだけ使う
 /// （AI感除去の5修正：色系統の統一）。
+///
+/// 2026-12-12 の E案（現行進化）適用で、色の階段をやめた:
+/// 地（bg）に対して面（surface）は一段だけに絞り、区切りは面の段差では
+/// なく 1px の罫線（border）で作る。緑は「押せるもの・選択中」の役割に
+/// 固定し、注意・危険は差し色より彩度を落として弱くする
+/// （design-ai-feel-analysis.md の原則 3・4）。
 enum PhonePalette {
     /// アプリ全体の背景（深海の紺）。
     static let bg = Color(fcHex: 0x0D1420)
-    /// カード・リスト行の面。
-    static let surface = Color(fcHex: 0x1A2A44)
-    /// 面の中の区画・バーの溝。
-    static let surfaceRaised = Color(fcHex: 0x22344F)
-    /// 境界線。
-    static let border = Color(fcHex: 0x2B3B55)
+    /// カード・リスト行の面（地との段差は最小限にし、罫線と併用する）。
+    static let surface = Color(fcHex: 0x131E2E)
+    /// バーの溝・セグメントの器など、面の中の最小限の区画。
+    static let surfaceRaised = Color(fcHex: 0x1A2A44)
+    /// 境界線（区切りの主役）。
+    static let border = Color(fcHex: 0x1F3049)
     /// 主テキスト。
     static let text = Color(fcHex: 0xE8EEF6)
     /// 補助テキスト。
     static let textSub = Color(fcHex: 0x93A5BB)
     /// 魚種名などの強調（薄い緑）。
     static let accent = Color(fcHex: 0x7FD4A8)
-    /// 主アクション・バーの緑（単色フラット）。
+    /// 主アクション・バーの緑（単色フラット。押せるもの・選択中だけに使う）。
     static let action = Color(fcHex: 0x2FBF71)
-    /// 注意（上限接近）。
-    static let warn = Color(fcHex: 0xFFB02E)
-    /// 危険（上限到達・削除）。
-    static let danger = Color(fcHex: 0xFF5A4E)
+    /// 注意（上限接近。差し色より弱く）。
+    static let warn = Color(fcHex: 0xD9A441)
+    /// 危険（上限到達・削除。差し色より弱く）。
+    static let danger = Color(fcHex: 0xE5484D)
     /// 潮関連のみに使う青。
     static let tide = Color(fcHex: 0x409CFF)
 }
@@ -39,9 +44,10 @@ struct FlatBarRow: View {
     var color: Color = PhonePalette.action
     /// 値の後ろに添える補助表記（例: "38%" や "3回"）。
     var trailing: String? = nil
-    /// 値の表示文字列そのもの（例: "16匹" や "20匹・3回"）。
-    /// 指定した場合は `value` の数字＋`trailing` の代わりにこれを1つ出す
-    /// （分析画面は単位付きの素直な数字だけにする方針。2026-12-12 ユーザー指示）。
+    /// 値の表示文字列そのもの（例: "16匹"）。
+    /// 指定した場合は `value` の数字の代わりにこれを出し、`trailing`
+    /// （例: "80%" や "3回"）があればその後ろに併記する
+    /// （分析画面は単位付きの素直な数字にする方針。2026-12-12 ユーザー指示）。
     var valueText: String? = nil
 
     var body: some View {
@@ -91,13 +97,20 @@ struct FlatBarRow: View {
     }
 }
 
-/// カードの見た目（角丸14・面色）を付ける修飾子。ホーム画面のカード用。
+/// カードの見た目を付ける修飾子。ホーム画面のカード用。
+/// E案（2026-12-12）: 角丸は小さく（8px）、面には 1px の罫線を付けて
+/// 「浮いた箱」ではなく「線で区切られた面」にする。カードは1層までで、
+/// 中に別のカードを入れない（区切りは罫線か余白）。
 struct PhoneCard: ViewModifier {
     func body(content: Content) -> some View {
         content
             .padding(14)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(PhonePalette.surface, in: RoundedRectangle(cornerRadius: 14))
+            .background(PhonePalette.surface, in: RoundedRectangle(cornerRadius: 8))
+            .overlay(
+                RoundedRectangle(cornerRadius: 8)
+                    .stroke(PhonePalette.border, lineWidth: 1)
+            )
     }
 }
 

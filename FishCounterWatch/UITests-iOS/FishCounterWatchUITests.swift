@@ -23,7 +23,7 @@ final class FishCounterWatchUITests: XCTestCase {
         ]
         app.launch()
         XCTAssertTrue(
-            app.tabBars.firstMatch.waitForExistence(timeout: 20),
+            app.buttons["ホーム"].waitForExistence(timeout: 20),
             "タブバーが表示されませんでした"
         )
         return app
@@ -44,14 +44,14 @@ final class FishCounterWatchUITests: XCTestCase {
 
     func test02HistoryListScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["履歴"].tap()
+        app.buttons["履歴"].tap()
         XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
         takeScreenshot(app, name: "ios-02-history-list")
     }
 
     func test03HistoryDetailScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["履歴"].tap()
+        app.buttons["履歴"].tap()
         XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
         // 東京湾の釣行（3日前・船）の行を開く。
         // ※ NSPredicate を変数に保持して使い回すと Swift 6 の並行性検査で
@@ -74,14 +74,14 @@ final class FishCounterWatchUITests: XCTestCase {
 
     func test04AnalysisScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["分析"].tap()
+        app.buttons["分析"].tap()
         XCTAssertTrue(app.navigationBars["分析"].waitForExistence(timeout: 15))
         takeScreenshot(app, name: "ios-04-analysis")
     }
 
     func test05SettingsScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["設定"].tap()
+        app.buttons["設定"].tap()
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
         takeScreenshot(app, name: "ios-05-settings")
     }
@@ -90,7 +90,7 @@ final class FishCounterWatchUITests: XCTestCase {
     /// 実際の削除は実行しない（確認画面の表示まで）。
     func test06SettingsDeleteAllConfirmScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["設定"].tap()
+        app.buttons["設定"].tap()
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
         let deleteButton = app.buttons["全データを削除"]
         for _ in 0..<15 where !deleteButton.exists {
@@ -108,7 +108,7 @@ final class FishCounterWatchUITests: XCTestCase {
     /// 釣行詳細の共有レポートプレビューを撮影する。
     func test07HistoryDetailShareScreenshot() {
         let app = launchSeeded()
-        app.tabBars.buttons["履歴"].tap()
+        app.buttons["履歴"].tap()
         XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
         let cell = app.cells.containing(
             NSPredicate(format: "label CONTAINS %@", "東京湾")

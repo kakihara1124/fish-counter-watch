@@ -5,8 +5,10 @@ import SwiftUI
 /// - 主表示は「現在の魚種」の数（特大・96pt 級）。魚種ごとに 0 から数える
 /// - 総数は小さく補助表示する
 /// - +1 ボタンは画面のほぼ全面。ボタン自体に背景は持たせず、状態色は
-///   画面全体の背景として数字の背後から広げる
-///   （通常=深緑／接近=琥珀／到達=赤）。見ないで押せることが最優先
+///   画面全体の背景（単色）にする（通常=深緑／接近=琥珀／到達=赤）。
+///   2026-12-10 は放射グラデーションで「溶け込ませて」いたが、
+///   2026-12-12 の E案（光らせない）で単色に発展させた。見ないで
+///   押せることが最優先
 /// - リリースボタンはキープ上限 ON の釣行でのみ出す（決定事項B）
 /// - W5（上限アラート）はこの画面の上に重ねる
 struct W2CounterView: View {
@@ -18,15 +20,10 @@ struct W2CounterView: View {
     var body: some View {
         let palette = session.palette
         ZStack {
-            // 状態色は +1 ボタンの矩形背景ではなく、W2 全体の背景として敷く。
-            // 外周色は画面背景と一致するため、パネルの境界や角は見えない。
-            RadialGradient(
-                colors: palette.plusOneGradient(status: session.limitStatus),
-                center: UnitPoint(x: 0.5, y: 0.42),
-                startRadius: 4,
-                endRadius: 260
-            )
-            .ignoresSafeArea()
+            // 状態色は +1 ボタンの矩形背景ではなく、W2 全体の背景として
+            // 単色で敷く（グラデーション・発光は使わない。E案・原則1）。
+            palette.plusOneBackground(status: session.limitStatus)
+                .ignoresSafeArea()
 
             VStack(spacing: 0) {
                 // 魚種名＋上限の状態
@@ -170,7 +167,7 @@ struct W2CounterView: View {
                 .foregroundStyle(text)
                 .frame(maxWidth: .infinity)
                 .padding(.vertical, 9)
-                .background(fill, in: Capsule())
+                .background(fill, in: RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
     }

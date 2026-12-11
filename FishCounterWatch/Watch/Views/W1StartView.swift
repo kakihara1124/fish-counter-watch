@@ -33,13 +33,13 @@ struct W1StartView: View {
                     }
                     .padding(.horizontal, 14)
                     .padding(.vertical, 14)
-                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 14))
+                    .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
                     .overlay(
-                        RoundedRectangle(cornerRadius: 14)
+                        RoundedRectangle(cornerRadius: 10)
                             .stroke(palette.actionBright, lineWidth: 1.5)
                     )
                     // 面全体をヒット領域として明示する（短タップの取りこぼし防止）
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .contentShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
             }
@@ -90,7 +90,7 @@ struct W1StartView: View {
                 }
                 .padding(.horizontal, 8)
                 .padding(.vertical, 8)
-                .background(palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 14))
+                .background(palette.surfaceRaised, in: RoundedRectangle(cornerRadius: 10))
             }
 
             // 開始
@@ -102,8 +102,8 @@ struct W1StartView: View {
                     .foregroundStyle(palette.actionText)
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
-                    .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 14))
-                    .contentShape(RoundedRectangle(cornerRadius: 14))
+                    .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
+                    .contentShape(RoundedRectangle(cornerRadius: 10))
             }
             .buttonStyle(.plain)
             .disabled(session.selectedSpeciesID == nil)
@@ -196,7 +196,7 @@ struct LocationExplanationView: View {
                         .foregroundStyle(palette.actionText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 10)
-                        .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 12))
+                        .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
 
@@ -208,7 +208,7 @@ struct LocationExplanationView: View {
                         .foregroundStyle(palette.pillText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(palette.pillFill, in: Capsule())
+                        .background(palette.pillFill, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
             }

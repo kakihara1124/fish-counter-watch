@@ -651,7 +651,8 @@ public final class TripRepository {
     public struct PresetRevisionResult {
         /// 今回論理削除した旧プリセット魚種。
         public let deleted: [Species]
-        /// 今回候補に復帰・新規投入した新プリセット魚種（復活＋新規作成）。
+        /// 今回候補に復帰・新規投入した新プリセット魚種
+        /// （復活＋新規作成＋並び順を正規化した存続魚種）。
         public let restored: [Species]
     }
 
@@ -699,13 +700,24 @@ public final class TripRepository {
         var restored: [Species] = []
         for item in newItems {
             let sameName = all.filter { $0.name == item.name }
-            if sameName.contains(where: { !$0.isLogicallyDeleted }) {
-                continue // 有効な同名魚種がある（由来問わずそれを使う）
+            if let live = sameName.first(where: { !$0.isLogicallyDeleted }) {
+                // 有効な同名魚種がある（由来問わずそれを使う）。
+                // プリセット由来の場合は並び順だけ新リストに合わせて
+                // 正規化する（旧リストの sortOrder のままだと、新規作成
+                // される魚種と値が衝突する。独立レビュー 中-1）。
+                // カスタム魚種の並び順には触れない。
+                if live.regionPresetID == regionPresetID && live.sortOrder != item.sortOrder {
+                    live.sortOrder = item.sortOrder
+                    live.updatedAt = Date()
+                    restored.append(live)
+                }
+                continue
             }
             if let presetOrigin = sameName.first(where: {
                 $0.regionPresetID == regionPresetID && $0.isLogicallyDeleted
             }) {
                 presetOrigin.isLogicallyDeleted = false
+                presetOrigin.sortOrder = item.sortOrder
                 presetOrigin.updatedAt = Date()
                 restored.append(presetOrigin)
             } else if sameName.isEmpty {

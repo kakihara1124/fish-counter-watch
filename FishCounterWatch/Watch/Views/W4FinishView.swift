@@ -53,7 +53,7 @@ struct W4FinishView: View {
                         .foregroundStyle(palette.actionText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 12)
-                        .background(palette.actionFill, in: Capsule())
+                        .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
                 Button {
@@ -64,7 +64,7 @@ struct W4FinishView: View {
                         .foregroundStyle(palette.pillText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 9)
-                        .background(palette.pillFill, in: Capsule())
+                        .background(palette.pillFill, in: RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
             }
