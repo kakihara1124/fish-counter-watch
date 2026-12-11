@@ -1,0 +1,151 @@
+name: Check Build Processing
+
+# 手動実行専用。App Store Connect API で最新ビルドの processingState を読み取るだけ。
+# アプリやビルドへの変更操作は一切しない（GET のみ）。
+# 前提: GitHub Secrets に ASC_KEY_ID / ASC_ISSUER_ID / ASC_KEY_P8 が登録されていること。
+# JWT と秘密鍵の値はログに出力しない。
+on:
+  workflow_dispatch:
+
+jobs:
+  check-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: com.kakihara1124.fishcounterwatch
+    steps:
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Generate App Store Connect API JWT (ES256)
+        run: |
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          python3 - "$KEY_FILE" "$RUNNER_TEMP/token.txt" <<'PYEOF'
+          import base64, json, os, subprocess, sys
+
+          key_path, token_path = sys.argv[1], sys.argv[2]
+          tmp = os.environ["RUNNER_TEMP"]
+
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+
+          import time
+          header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
+          now = int(time.time())
+          payload = {
+              "iss": os.environ["ASC_ISSUER_ID"],
+              "iat": now,
+              "exp": now + 1200,
+              "aud": "appstoreconnect-v1",
+          }
+          signing_input = (
+              b64url(json.dumps(header, separators=(",", ":")).encode())
+              + "."
+              + b64url(json.dumps(payload, separators=(",", ":")).encode())
+          ).encode()
+
+          si_path = os.path.join(tmp, "signing_input.txt")
+          sig_path = os.path.join(tmp, "sig.der")
+          with open(si_path, "wb") as f:
+              f.write(signing_input)
+          # openssl で ES256 署名（ECDSA 署名は DER 形式で返る）
+          subprocess.run(
+              ["openssl", "dgst", "-sha256", "-sign", key_path, "-out", sig_path, si_path],
+              check=True,
+          )
+          der = open(sig_path, "rb").read()
+
+          # DER SEQUENCE { INTEGER r, INTEGER s } -> raw R||S（各32バイト）に変換
+          def read_len(buf, i):
+              b = buf[i]
+              if b < 0x80:
+                  return b, i + 1
+              n = b & 0x7F
+              return int.from_bytes(buf[i + 1 : i + 1 + n], "big"), i + 1 + n
+
+          assert der[0] == 0x30, "unexpected signature format"
+          _, idx = read_len(der, 1)
+          vals = []
+          for _ in range(2):
+              assert der[idx] == 0x02, "unexpected signature format"
+              ln, j = read_len(der, idx + 1)
+              v = der[j : j + ln].lstrip(b"\x00")
+              vals.append(v.rjust(32, b"\x00"))
+              idx = j + ln
+          raw_sig = vals[0] + vals[1]
+
+          token = signing_input.decode() + "." + b64url(raw_sig)
+          with open(token_path, "w") as f:
+              f.write(token)
+          os.chmod(token_path, 0o600)
+          print("JWT generated (value not shown)")
+          PYEOF
+
+      - name: Fetch app ID
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          curl -s -G "https://api.appstoreconnect.apple.com/v1/apps" \
+            --data-urlencode "filter[bundleId]=$BUNDLE_ID" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/apps.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "apps.json")))
+          if data.get("errors"):
+              for e in data["errors"]:
+                  print(f"API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          apps = data.get("data", [])
+          if not apps:
+              print("No app found for the bundleId")
+              sys.exit(1)
+          app = apps[0]
+          print(f"App: name={app['attributes'].get('name')} bundleId={app['attributes'].get('bundleId')} id={app['id']}")
+          with open(os.path.join(os.environ["RUNNER_TEMP"], "app_id.txt"), "w") as f:
+              f.write(app["id"])
+          PYEOF
+
+      - name: Fetch latest builds
+        run: |
+          TOKEN=$(cat "$RUNNER_TEMP/token.txt")
+          APP_ID=$(cat "$RUNNER_TEMP/app_id.txt")
+          curl -s -G "https://api.appstoreconnect.apple.com/v1/builds" \
+            --data-urlencode "filter[app]=$APP_ID" \
+            --data-urlencode "sort=-uploadedDate" \
+            --data-urlencode "limit=3" \
+            -H "Authorization: Bearer $TOKEN" \
+            -o "$RUNNER_TEMP/builds.json"
+          python3 - <<'PYEOF'
+          import json, os, sys
+          data = json.load(open(os.path.join(os.environ["RUNNER_TEMP"], "builds.json")))
+          if data.get("errors"):
+              for e in data["errors"]:
+                  print(f"API error: status={e.get('status')} title={e.get('title')} detail={e.get('detail')}")
+              sys.exit(1)
+          builds = data.get("data", [])
+          if not builds:
+              print("No builds found")
+              sys.exit(1)
+          for b in builds:
+              a = b["attributes"]
+              print(f"Build: version={a.get('version')} processingState={a.get('processingState')} uploadedDate={a.get('uploadedDate')} expired={a.get('expired')}")
+          PYEOF
+
+      - name: Cleanup key and token
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/token.txt" "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signing_input.txt"
