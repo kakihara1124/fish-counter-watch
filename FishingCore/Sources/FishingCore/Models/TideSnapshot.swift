@@ -16,6 +16,12 @@ public struct TideSnapshot: Codable, Sendable, Equatable {
     public var moonAge: Double?
     /// 潮まわり名（大潮／中潮／小潮／長潮／若潮）。潮汐データ側の種別を優先する（§4.5）。
     public var tideName: String?
+    /// 各満干潮の潮位（cm、潮位表基準面上の値）。
+    /// 後方互換のため Optional（旧データには存在せず nil になる）。
+    public var highTide1LevelCm: Int?
+    public var lowTide1LevelCm: Int?
+    public var highTide2LevelCm: Int?
+    public var lowTide2LevelCm: Int?
 
     public init(
         stationID: String? = nil,
@@ -24,7 +30,11 @@ public struct TideSnapshot: Codable, Sendable, Equatable {
         highTide2: Date? = nil,
         lowTide2: Date? = nil,
         moonAge: Double? = nil,
-        tideName: String? = nil
+        tideName: String? = nil,
+        highTide1LevelCm: Int? = nil,
+        lowTide1LevelCm: Int? = nil,
+        highTide2LevelCm: Int? = nil,
+        lowTide2LevelCm: Int? = nil
     ) {
         self.stationID = stationID
         self.highTide1 = highTide1
@@ -33,6 +43,10 @@ public struct TideSnapshot: Codable, Sendable, Equatable {
         self.lowTide2 = lowTide2
         self.moonAge = moonAge
         self.tideName = tideName
+        self.highTide1LevelCm = highTide1LevelCm
+        self.lowTide1LevelCm = lowTide1LevelCm
+        self.highTide2LevelCm = highTide2LevelCm
+        self.lowTide2LevelCm = lowTide2LevelCm
     }
 
     /// 満干潮の時刻が1つでも埋まっているか。

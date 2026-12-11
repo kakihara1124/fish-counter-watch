@@ -16,6 +16,10 @@ let package = Package(
     ],
     targets: [
         .target(name: "FishingCore"),
-        .testTarget(name: "FishingCoreTests", dependencies: ["FishingCore"])
+        .testTarget(
+            name: "FishingCoreTests",
+            dependencies: ["FishingCore"],
+            resources: [.copy("Fixtures")]
+        )
     ]
 )
