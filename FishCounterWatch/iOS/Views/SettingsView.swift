@@ -23,8 +23,11 @@ struct SettingsView: View {
     @State private var pendingDeleteSpeciesID: UUID?
     @State private var confirmDeleteAll = false
     @State private var deleteAllResultText: String?
-    @State private var exportFileURL: URL?
-    @State private var exportFileTitle = ""
+    // 書き出しの共有行は JSON / CSV で別々に持つ（2026-12-11 実機
+    // フィードバック項目5: 以前は1つの状態を共有していたため、片方を
+    // 押すともう片方の共有行の表記まで変わって見えた）。
+    @State private var jsonExportURL: URL?
+    @State private var csvExportURL: URL?
 
     var body: some View {
         List {
@@ -70,7 +73,7 @@ struct SettingsView: View {
         } header: {
             Text("魚種マスタ").foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("改名は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。並び順は Watch の魚種リストにも反映されます。")
+            Text("名前の変更は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。並び順は Watch の魚種リストにも反映されます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
@@ -107,7 +110,7 @@ struct SettingsView: View {
                             .foregroundStyle(PhonePalette.textSub)
                     }
                     Spacer()
-                    Button("改名") {
+                    Button("編集") {
                         editingSpeciesID = species.id
                         editingName = species.name
                         renameError = nil
@@ -360,22 +363,28 @@ struct SettingsView: View {
             // 全データ書き出し（JSON。全プラン可）
             Button("全データを書き出す（JSON）") {
                 if let data = model.exportJSONData() {
-                    exportFileURL = Self.writeExportFile(
+                    jsonExportURL = Self.writeExportFile(
                         data: data, name: "fish-counter-export.json")
-                    exportFileTitle = "JSONを共有"
                 }
             }
             .foregroundStyle(PhonePalette.accent)
             .phoneListRow()
+
+            if let jsonExportURL {
+                ShareLink(item: jsonExportURL) {
+                    Text("JSONを共有")
+                }
+                .foregroundStyle(PhonePalette.accent)
+                .phoneListRow()
+            }
 
             // CSV 書き出し（Pro のみ。表示の出し分けに加え、実行側でも
             // PhoneModel.exportCSVString が FeatureGate で守る）
             if FeatureGate.canExportCSV(plan: model.entitlement.plan) {
                 Button("CSVで書き出す") {
                     if let csv = model.exportCSVString() {
-                        exportFileURL = Self.writeExportFile(
+                        csvExportURL = Self.writeExportFile(
                             data: Data(csv.utf8), name: "fish-counter-export.csv")
-                        exportFileTitle = "CSVを共有"
                     }
                 }
                 .foregroundStyle(PhonePalette.accent)
@@ -391,9 +400,9 @@ struct SettingsView: View {
                 .phoneListRow()
             }
 
-            if let exportFileURL {
-                ShareLink(item: exportFileURL) {
-                    Text(exportFileTitle)
+            if let csvExportURL {
+                ShareLink(item: csvExportURL) {
+                    Text("CSVを共有")
                 }
                 .foregroundStyle(PhonePalette.accent)
                 .phoneListRow()
@@ -406,20 +415,17 @@ struct SettingsView: View {
                     .foregroundStyle(PhonePalette.danger)
                     .phoneListRow()
                 Button("本当に全データを削除する") {
-                    // 完了表示は削除と reseed の実結果に基づく（中-4 対応:
+                    // 完了表示は削除の実結果に基づく（中-4 対応:
                     // 失敗を成功表示にしない）。
                     let outcome = model.deleteAllData()
                     if let result = outcome.result {
-                        if outcome.reseededCount >= SpeciesPresets.japan.count {
-                            deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。魚種は初期プリセットを再投入しました。"
-                        } else {
-                            deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。ただし魚種プリセットの再投入が完了しませんでした（\(outcome.reseededCount) 件のみ）。アプリを再起動して確認してください。"
-                        }
+                        deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。"
                     } else {
                         deleteAllResultText = "削除に失敗しました。もう一度お試しください。"
                     }
                     confirmDeleteAll = false
-                    exportFileURL = nil
+                    jsonExportURL = nil
+                    csvExportURL = nil
                 }
                 .fontWeight(.bold)
                 .foregroundStyle(PhonePalette.danger)

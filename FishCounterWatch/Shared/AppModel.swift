@@ -9,7 +9,7 @@ import FishingCore
 /// - `ModelContainer` の生成（FishingCore のファクトリ経由で両アプリの定義を揃える）
 /// - `TripRepository` の生成
 /// - `SyncCoordinator` の生成・起動・**保持**
-/// - 初回起動時の魚種プリセット投入
+/// - 魚種プリセット廃止に伴う移行措置（未使用プリセットの一度きりの整理）
 ///
 /// ## 所有構造（レビュー N-1 への対応）
 ///
@@ -73,7 +73,7 @@ final class AppModel {
 
         setupSettingsDelivery()
 
-        seedSpeciesIfNeeded()
+        removeUnusedPresetSpeciesIfNeeded()
 
         #if DEBUG
         // UI テスト専用のシード（起動引数があるときだけ動く。本番には含まれない）。
@@ -136,26 +136,26 @@ final class AppModel {
         return newID
     }
 
-    /// 初回起動時に地域プリセット（日本18種）を投入する。**iPhone 側でのみ行う**。
+    /// 魚種プリセットの廃止に伴う移行措置（2026-12-11 実機フィードバック項目7）。
     ///
-    /// 候補が空のときだけ投入し、投入自体の重複防止はリポジトリ側の
-    /// 同名チェックに委ねる。
+    /// かつては初回起動時に地域プリセット（日本18種）を iPhone 側でのみ
+    /// 投入していたが、「初期プリセットいらない」という実機フィードバックを
+    /// 受けて廃止した。新規インストールでは魚種マスタは空から始まる
+    /// （Watch の W1 には iPhone での魚種追加を促す既存の案内が出る）。
     ///
-    /// iPhone 側に寄せた理由（フェーズA-2）: Watch / iPhone の両方が未投入のまま
-    /// 同期前にそれぞれ投入すると、同期マージが ID 単位のため同名・別 ID の
-    /// 魚種が重複しうる。投入を iPhone だけにすれば、Watch へは同期で
-    /// 同じ ID の魚種が届くため重複しない（名寄せは当面不要になる）。
-    /// Watch 単体で先に起動した場合は候補が空のままになるが、iPhone と
-    /// 近づいた時点で同期されて候補が揃う。
-    private func seedSpeciesIfNeeded() {
+    /// 既存インストールにはプリセットが残っているため、移行として一度だけ、
+    /// プリセット由来でヒット実績のない魚種を論理削除する（実績のある魚種と
+    /// カスタム魚種は残す）。削除は同期で Watch にも伝播する。実行は投入と
+    /// 同じ理由で iPhone 側に寄せる（両端で別々に消すと ID は同じなので
+    /// 害はないが、発火回数を最小化するため）。
+    private func removeUnusedPresetSpeciesIfNeeded() {
         #if os(iOS)
-        guard let candidates = try? repository.speciesCandidates(), candidates.isEmpty else {
-            return
-        }
-        _ = try? repository.seedSpeciesPresets(
-            SpeciesPresets.japan,
+        let key = "migration.removedUnusedPresets.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        _ = try? repository.deleteUnusedPresetSpecies(
             regionPresetID: SpeciesPresets.japanRegionID
         )
+        UserDefaults.standard.set(true, forKey: key)
         #endif
     }
 }

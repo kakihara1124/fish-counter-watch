@@ -37,6 +37,31 @@ enum NightModeSetting: String, CaseIterable, Identifiable {
 enum NightMode {
     static let userDefaultsKey = "settings.nightMode"
 
+    /// Watch 側のその場上書き（2026-12-11 実機フィードバック項目1）。
+    ///
+    /// W1 の切替ボタンが書く Watch ローカルの値。"on" / "off" のどちらかが
+    /// 入っていれば設定（iPhone 配信値・端末ローカル設定）より優先される。
+    /// 未設定（nil）が「上書きなし」。iPhone 側の設定は既定のまま変えない。
+    static let watchOverrideKey = "watch.nightModeOverride"
+
+    /// Watch のその場上書き。nil は上書きなし。
+    static var watchOverride: Bool? {
+        get {
+            switch UserDefaults.standard.string(forKey: watchOverrideKey) {
+            case "on": return true
+            case "off": return false
+            default: return nil
+            }
+        }
+        set {
+            if let newValue {
+                UserDefaults.standard.set(newValue ? "on" : "off", forKey: watchOverrideKey)
+            } else {
+                UserDefaults.standard.removeObject(forKey: watchOverrideKey)
+            }
+        }
+    }
+
     /// 現在のローカル設定。未設定なら自動。
     static var setting: NightModeSetting {
         get {
@@ -65,6 +90,12 @@ enum NightMode {
     /// （18:00〜06:00 を夜とする）で近似する。太陽計算は後続フェーズ
     /// （フェーズAレビュー 中-3 として記録済み）。
     static func isNight(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
+        #if os(watchOS)
+        // Watch のその場上書きがあれば最優先（W1 の切替ボタン。項目1）。
+        if let override = watchOverride {
+            return override
+        }
+        #endif
         switch effectiveSetting {
         case .on:
             return true

@@ -1,4 +1,6 @@
 import SwiftUI
+import Charts
+import MapKit
 import FishingCore
 
 /// 釣行詳細。履歴の本体であり、事後修正の場所（要件の決定事項）。
@@ -26,6 +28,18 @@ struct TripDetailView: View {
     @State private var confirmDeleteTrip = false
     @State private var shareImage: UIImage?
 
+    // 釣行カルテ（潮汐グラフ）の読み込み状態（2026-12-11 項目2）。
+    private enum TideLoadState: Equatable {
+        case idle
+        case loading
+        case loaded
+        case unavailable(String)
+    }
+
+    @State private var tideDay: TideDay?
+    @State private var tideStationName: String?
+    @State private var tideLoadState: TideLoadState = .idle
+
     private enum PlaceMode: Hashable {
         case current
         case new
@@ -49,6 +63,7 @@ struct TripDetailView: View {
         .navigationTitle("釣行詳細")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { initializeStates() }
+        .task(id: tripID) { await loadTideIfNeeded() }
         .sheet(isPresented: sizeEditPresented) {
             if let hitID = sizeEditHitID,
                let hit = model.validHits(for: tripID).first(where: { $0.id == hitID }) {
@@ -72,6 +87,7 @@ struct TripDetailView: View {
             shareSection(trip)
             placeSection(trip)
             hitsSection(trip)
+            tideSection(trip)
             memoSection(trip)
             deleteSection(trip)
         }
@@ -253,7 +269,27 @@ struct TripDetailView: View {
                 .phoneListRow()
             }
 
-            if trip.latitude != nil, trip.longitude != nil {
+            if let latitude = trip.latitude, let longitude = trip.longitude {
+                // 開始地点の地図（2026-12-11 実機フィードバック項目3）。
+                // Apple Map に開始地点のピンを出す。座標はこの端末内の
+                // 表示にのみ使い、共有画像・CSV には含めない（従来原則）。
+                // リストのスクロールと競合しないよう操作は無効化する。
+                let coordinate = CLLocationCoordinate2D(
+                    latitude: latitude, longitude: longitude)
+                Map(initialPosition: .region(MKCoordinateRegion(
+                    center: coordinate,
+                    span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
+                ))) {
+                    Marker("開始地点", coordinate: coordinate)
+                }
+                .mapControlVisibility(.hidden)
+                .allowsHitTesting(false)
+                .frame(height: 170)
+                .clipShape(RoundedRectangle(cornerRadius: 10))
+                .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                .listRowBackground(PhonePalette.surface)
+                .listRowSeparator(.hidden)
+
                 Text("GPS記録あり（開始時の座標は端末内のみに保存されています）")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
@@ -435,6 +471,185 @@ struct TripDetailView: View {
         }
         addHitDate = trip.endedAt ?? Date()
         addHitKept = true
+    }
+
+    // MARK: - 釣行カルテ（潮汐グラフ。2026-12-11 項目2でフェーズB-2から前倒し）
+
+    private func tideSection(_ trip: Trip) -> some View {
+        Section {
+            if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                    Text("潮汐グラフはプロで利用できます")
+                        .font(.system(size: 14))
+                }
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
+            } else {
+                switch tideLoadState {
+                case .idle, .loading:
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("潮データを取得中…")
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
+                    .phoneListRow()
+                case .unavailable(let message):
+                    Text(message)
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                        .phoneListRow()
+                case .loaded:
+                    if let tideDay {
+                        tideCarte(trip, day: tideDay)
+                    }
+                }
+            }
+        } header: {
+            Text("潮汐グラフ").foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    /// 潮位カーブ（気象庁の毎時潮位＝実データ）に満干潮の線とヒット時刻を重ねる。
+    /// ヒット点の高さは毎時潮位の線形補間（表示上の近似。保存はしない。§4.4）。
+    private func tideCarte(_ trip: Trip, day: TideDay) -> some View {
+        let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
+        let hourly: [(time: Date, level: Int)] = day.hourlyLevelsCm.enumerated().map {
+            (time: dayStart.addingTimeInterval(Double($0.offset) * 3600), level: $0.element)
+        }
+        let hits = model.validHits(for: trip.id).filter {
+            $0.occurredAt >= dayStart && $0.occurredAt < dayStart.addingTimeInterval(24 * 3600)
+        }
+        return Group {
+            Chart {
+                ForEach(hourly, id: \.time) { point in
+                    LineMark(
+                        x: .value("時刻", point.time),
+                        y: .value("潮位", point.level)
+                    )
+                    .interpolationMethod(.catmullRom)
+                    .foregroundStyle(PhonePalette.accent)
+                }
+                ForEach(day.events, id: \.time) { event in
+                    RuleMark(x: .value("満干潮", event.time))
+                        .foregroundStyle(PhonePalette.textSub.opacity(0.55))
+                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                }
+                ForEach(hits, id: \.id) { hit in
+                    PointMark(
+                        x: .value("ヒット", hit.occurredAt),
+                        y: .value("潮位", Self.interpolatedLevel(
+                            at: hit.occurredAt, hourlyLevelsCm: day.hourlyLevelsCm,
+                            dayStart: dayStart))
+                    )
+                    .foregroundStyle(Color(fcHex: 0xFFB02E))
+                    .symbolSize(70)
+                }
+            }
+            .chartXScale(domain: dayStart...dayStart.addingTimeInterval(24 * 3600))
+            .chartXAxis {
+                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+                    AxisGridLine()
+                    AxisTick()
+                    AxisValueLabel(format: .dateTime.hour())
+                }
+            }
+            .frame(height: 170)
+            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+            .listRowBackground(PhonePalette.surface)
+            .listRowSeparator(.hidden)
+
+            ForEach(day.events, id: \.time) { event in
+                HStack {
+                    Text(event.kind == .high ? "満潮" : "干潮")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PhonePalette.text)
+                    Spacer()
+                    Text(Self.timeText(event.time))
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.text)
+                    Text("\(event.levelCm) cm")
+                        .font(.system(size: 13))
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.textSub)
+                }
+                .phoneListRow()
+            }
+
+            if let tideName = day.tideName {
+                Text("潮まわり: \(tideName) ・ ● ヒット時刻")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            }
+            Text("\(tideStationName ?? day.stationID) の潮位表（気象庁のデータを使用）")
+                .font(.system(size: 11))
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
+        }
+    }
+
+    /// 観測局の決定（スナップショット→GPS最寄り→前回使用の順。§4.2）と
+    /// TideDay の取得。取得できたらスナップショットを Trip に保存して使い回す。
+    private func loadTideIfNeeded() async {
+        guard tideLoadState == .idle else { return }
+        guard FeatureGate.canUseAnalysis(plan: model.entitlement.plan) else { return }
+        guard let trip else { return }
+        tideLoadState = .loading
+
+        var stationID = trip.tideSnapshot?.stationID
+        if stationID == nil, let latitude = trip.latitude, let longitude = trip.longitude {
+            stationID = TideStations.nearest(latitude: latitude, longitude: longitude)?.id
+        }
+        if stationID == nil {
+            stationID = UserDefaults.standard.string(forKey: TideService.lastStationDefaultsKey)
+        }
+        guard let stationID, let station = TideStations.station(id: stationID) else {
+            tideLoadState = .unavailable("潮データがありません（位置情報がないため観測局を特定できません）")
+            return
+        }
+        tideStationName = station.name
+        UserDefaults.standard.set(stationID, forKey: TideService.lastStationDefaultsKey)
+
+        guard let day = await TideService.tideDay(stationID: stationID, on: trip.startedAt) else {
+            tideLoadState = .unavailable("潮データを取得できませんでした（通信環境をご確認ください）")
+            return
+        }
+        tideDay = day
+        if trip.tideSnapshot == nil {
+            model.saveTideSnapshot(tripID: trip.id, snapshot: day.tideSnapshot())
+        }
+        tideLoadState = .loaded
+    }
+
+    private static func dayStart(year: Int, month: Int, day: Int) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .asiaTokyo
+        return calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? Date()
+    }
+
+    private static func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeZone = .asiaTokyo
+        formatter.dateFormat = "H:mm"
+        return formatter.string(from: date)
+    }
+
+    /// ヒット点の表示高さ（毎時潮位の線形補間。表示専用の近似で、保存しない）。
+    private static func interpolatedLevel(
+        at date: Date, hourlyLevelsCm: [Int], dayStart: Date
+    ) -> Double {
+        guard !hourlyLevelsCm.isEmpty else { return 0 }
+        let hour = date.timeIntervalSince(dayStart) / 3600
+        guard hour > 0 else { return Double(hourlyLevelsCm[0]) }
+        let lower = min(Int(hour.rounded(.down)), hourlyLevelsCm.count - 1)
+        let upper = min(lower + 1, hourlyLevelsCm.count - 1)
+        let fraction = hour - Double(lower)
+        return Double(hourlyLevelsCm[lower])
+            + (Double(hourlyLevelsCm[upper]) - Double(hourlyLevelsCm[lower])) * fraction
     }
 
     // MARK: - メモ

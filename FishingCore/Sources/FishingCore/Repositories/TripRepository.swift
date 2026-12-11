@@ -615,6 +615,33 @@ public final class TripRepository {
         return revived + created
     }
 
+    /// プリセット由来で一度も使われていない魚種を論理削除する
+    /// （2026-12-11 実機フィードバック項目7: 初期プリセット廃止への移行措置）。
+    ///
+    /// 新規インストールではプリセットを投入しない方針に変えたため、既存
+    /// インストールに残ったプリセット魚種のうち、ヒット実績が1件もない
+    /// ものを候補から外す。実績のある魚種とカスタム魚種（regionPresetID が
+    /// nil または不一致）は対象にしない。論理削除のため、過去表示の名前
+    /// 解決は壊れず、同期でも削除として伝播する。
+    /// 戻り値は今回論理削除した魚種。
+    @discardableResult
+    public func deleteUnusedPresetSpecies(regionPresetID: String) throws -> [Species] {
+        let usedIDs = Set(try allValidHits().map(\.speciesID))
+        let targets = try context.fetch(FetchDescriptor<Species>()).filter {
+            $0.regionPresetID == regionPresetID && !$0.isLogicallyDeleted && !usedIDs.contains($0.id)
+        }
+        guard !targets.isEmpty else { return [] }
+        for species in targets {
+            species.isLogicallyDeleted = true
+            species.updatedAt = Date()
+        }
+        try context.save()
+        for species in targets {
+            emit(.species(SpeciesDTO(species)))
+        }
+        return targets
+    }
+
     // MARK: - 場所（Place）
 
     /// 場所マスタの一覧（論理削除済みを除く）。

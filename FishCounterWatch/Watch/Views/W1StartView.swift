@@ -10,6 +10,7 @@ struct W1StartView: View {
 
     var body: some View {
         let palette = session.palette
+        ZStack(alignment: .topTrailing) {
         VStack(spacing: 12) {
             Spacer()
 
@@ -107,6 +108,29 @@ struct W1StartView: View {
             Spacer()
         }
         .padding(.horizontal, 14)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+
+        // 夜間モードのその場切替（2026-12-11 実機フィードバック項目1）。
+        // 右上に置き、赤背景（夜間）⇔通常背景を Watch 側だけで切り替える。
+        // アイコンは「押すと移る先」ではなく「いまの状態」を出す:
+        // 夜間中は月、通常時は太陽ではなく月への切替導線として月を出すと
+        // 意味が逆になるため、夜間=月（赤）／通常=太陽（緑）で状態表示し、
+        // タップで反転する。
+        Button {
+            session.toggleNightMode()
+        } label: {
+            Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
+                .font(.system(size: 13, weight: .bold))
+                .foregroundStyle(session.isNight ? palette.accent : palette.actionBright)
+                .frame(width: 30, height: 30)
+                .background(palette.surface, in: Circle())
+        }
+        .buttonStyle(.plain)
+        .padding(.top, 2)
+        .padding(.trailing, 10)
+        .accessibilityLabel(session.isNight ? "夜間モードを解除" : "夜間モードにする")
+        .accessibilityIdentifier("night-mode-toggle")
+        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
         .sheet(isPresented: $session.showLocationExplanation) {

@@ -187,6 +187,18 @@ final class WatchSessionModel {
         isNight = FeatureGate.canUseNightMode(plan: currentPlan) && NightMode.isNight()
     }
 
+    /// W1 の夜間切替ボタン（2026-12-11 実機フィードバック項目1）。
+    ///
+    /// 現在の表示と逆の状態を Watch ローカルの上書きとして保存し、即座に
+    /// 反映する。上書きは UserDefaults に残るため、釣行中（W2）・再起動後も
+    /// 維持される。iPhone 側の設定（自動／ON／OFF）は変更しない。
+    /// プランで夜間モードが使えない場合は ON 側への切替が反映されない
+    /// （`refreshNight` のゲートが従来どおり効く）。
+    func toggleNightMode() {
+        NightMode.watchOverride = !isNight
+        refreshNight()
+    }
+
     /// 配信された設定を W1 の初期値・並び順へ反映し直す（復帰時に呼ぶ）。
     /// 設定は iPhone 側でいつ変わるか分からないため、表示の節目で読み直す。
     func refreshDeliveredSettings() {
@@ -572,14 +584,17 @@ final class WatchSessionModel {
         }
     }
 
-    /// Undo: 最後の有効 Hit を取り消す。減った魚種名を一瞬表示する
-    /// （要件定義の決定）。振動はさせない。
+    /// Undo: 最後の有効 Hit を取り消す。振動はさせない。
+    ///
+    /// かつては減った魚種名を一瞬表示していた（要件定義の決定）が、
+    /// 「戻すとメッセージ出るけどいらない」という実機フィードバック
+    /// （2026-12-11 項目6）を受けて表示を廃止した。節目（10匹到達）の
+    /// 一瞬表示は対象外で従来どおり出す。
     func undo() {
         guard let trip else { return }
         do {
-            if let removed = try repository.undoLastHit(tripID: trip.id) {
+            if try repository.undoLastHit(tripID: trip.id) != nil {
                 reloadTripData()
-                flash("\(name(for: removed.speciesID)) を戻しました")
             }
         } catch {
             // 取り消すものがない場合は何もしない。

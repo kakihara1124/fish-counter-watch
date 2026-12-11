@@ -147,6 +147,29 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(try repository.speciesCandidates().count, 17)
     }
 
+    /// 項目7の移行措置: プリセット由来・未使用の魚種だけが論理削除され、
+    /// 実績のあるプリセット魚種とカスタム魚種は残る。
+    func testDeleteUnusedPresetSpeciesKeepsUsedAndCustomSpecies() throws {
+        _ = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
+        let custom = try repository.addSpecies(name: "自家製魚種")
+
+        // サワラにだけ実績を作る
+        let sawara = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "サワラ" })
+        let trip = try repository.startTrip()
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id)
+
+        let removed = try repository.deleteUnusedPresetSpecies(regionPresetID: SpeciesPresets.japanRegionID)
+        XCTAssertEqual(removed.count, 17, "未使用プリセット17種が対象")
+
+        let remainingNames = Set(try repository.speciesCandidates().map(\.name))
+        XCTAssertEqual(remainingNames, ["サワラ", "自家製魚種"])
+        XCTAssertEqual(try repository.speciesName(id: custom.id), "自家製魚種")
+
+        // 冪等: 2回目は対象なし
+        let second = try repository.deleteUnusedPresetSpecies(regionPresetID: SpeciesPresets.japanRegionID)
+        XCTAssertEqual(second.count, 0)
+    }
+
     // MARK: - 場所の後付け
 
     func testAssignPlace() throws {

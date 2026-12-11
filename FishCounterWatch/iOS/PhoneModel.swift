@@ -368,35 +368,37 @@ final class PhoneModel {
         )
     }
 
+    // MARK: - 潮汐スナップショット
+
+    /// 取得できた潮汐を Trip に後追いで保存する（§4.3。カルテ表示の使い回しと
+    /// 分析側の参照のため）。失敗しても表示側は TideDay を直接使うため、
+    /// ここでは握り潰して再読込だけ行う。
+    func saveTideSnapshot(tripID: UUID, snapshot: TideSnapshot) {
+        _ = try? repository.updateTripTideSnapshot(tripID: tripID, snapshot: snapshot)
+        reload()
+    }
+
     // MARK: - 全データ削除
 
     /// 全データ削除の結果（設定画面の完了表示が実結果に基づいて出すため、
-    /// 削除の成否と reseed の実件数を分けて返す。レビュー 中-4 対応）。
+    /// 削除の成否を呼び出し側へ返す。レビュー 中-4 対応）。
     struct DeleteAllOutcome {
         /// 削除結果。nil は削除自体が失敗したことを表す。
         var result: TripRepository.DeleteAllDataResult?
-        /// 再投入できたプリセット魚種の件数（期待値はプリセット全件）。
-        var reseededCount: Int
     }
 
     /// 全データ削除（設定の2段階確認の先で呼ばれる）。
     ///
-    /// リポジトリの一括削除（論理削除＋削除スナップショットの同期発火）の後、
-    /// 魚種候補が空で詰まらないようプリセットを再投入する（プリセットは
-    /// 初期投入データであり利用者データではない、という判断。リポジトリ側の
-    /// doc も参照）。初回起動日・課金状態には一切触れない。
+    /// リポジトリの一括削除（論理削除＋削除スナップショットの同期発火）だけを
+    /// 行う。かつては削除後に魚種プリセットを再投入していたが、初期プリセット
+    /// 自体を廃止した（2026-12-11 実機フィードバック項目7）ため、削除後は
+    /// 魚種マスタも空に戻る。初回起動日・課金状態には一切触れない。
     /// 失敗を握り潰さず、結果は `DeleteAllOutcome` で呼び出し側へ返す。
     @discardableResult
     func deleteAllData() -> DeleteAllOutcome {
         let result = try? repository.deleteAllUserData()
-        // 通常の seedSpeciesPresets は削除済みを復活させない設計のため、
-        // 全削除後の再投入には復活対応の reseed を使う。
-        let reseeded = (try? repository.reseedSpeciesPresets(
-            SpeciesPresets.japan,
-            regionPresetID: SpeciesPresets.japanRegionID
-        )) ?? []
         reload()
-        return DeleteAllOutcome(result: result, reseededCount: reseeded.count)
+        return DeleteAllOutcome(result: result)
     }
 
     // MARK: - 魚種マスタ
