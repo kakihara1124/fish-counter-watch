@@ -55,10 +55,17 @@ jobs:
       # W0 コンプリケーション（Widget Extension）も単体でビルド対象にする。
       # Watch アプリのビルドでも埋め込み経由で一緒にビルドされるが、
       # ターゲット単体の失敗を切り分けられるよう明示ビルドも置く。
+      # 必ずスキーム経由でビルドすること: `-target` 指定（スキームなし）だと
+      # ローカル Swift パッケージの生成物がパッケージ側の build ディレクトリに
+      # 置かれ、利用側ターゲットの PackageFrameworks / モジュール検索パスに
+      # 入らず、`import FishingCore` が "Unable to find module dependency"
+      # で失敗する（実測: run 48684432038。あわせて -destination も無視され、
+      # 既定の Release 構成になる）。スキーム経由では共有 DerivedData に
+      # 生成物が揃い、他のステップと同じ条件でビルドできる。
       - name: Build widget extension
         run: >
           xcodebuild build
           -project FishCounterWatch/FishCounterWatch.xcodeproj
-          -target FishCounterWidget
+          -scheme FishCounterWidget
           -destination 'generic/platform=watchOS'
           CODE_SIGNING_ALLOWED=NO
