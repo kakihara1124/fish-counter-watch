@@ -1,0 +1,125 @@
+name: Fetch Feedback Screenshots
+
+# 手動実行専用。TestFlight フィードバックのスクリーンショット画像を取得して
+# artifact に上げるための一時的な調査用ワークフロー（読み取りのみ）。
+on:
+  workflow_dispatch:
+
+jobs:
+  fetch-shots:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      BUNDLE_ID: com.kakihara1124.fishcounterwatch
+    steps:
+      - name: Generate App Store Connect API JWT (ES256)
+        run: |
+          KEY_FILE="$RUNNER_TEMP/AuthKey.p8"
+          printf '%s' "$ASC_KEY_P8" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+          python3 - "$KEY_FILE" "$RUNNER_TEMP/token.txt" <<'PYEOF'
+          import base64, json, os, subprocess, sys, time
+          key_path, token_path = sys.argv[1], sys.argv[2]
+          tmp = os.environ["RUNNER_TEMP"]
+          def b64url(data: bytes) -> str:
+              return base64.urlsafe_b64encode(data).rstrip(b"=").decode()
+          header = {"alg": "ES256", "kid": os.environ["ASC_KEY_ID"], "typ": "JWT"}
+          now = int(time.time())
+          payload = {"iss": os.environ["ASC_ISSUER_ID"], "iat": now, "exp": now + 1200, "aud": "appstoreconnect-v1"}
+          signing_input = (b64url(json.dumps(header, separators=(",", ":")).encode()) + "." + b64url(json.dumps(payload, separators=(",", ":")).encode())).encode()
+          si_path = os.path.join(tmp, "signing_input.txt"); sig_path = os.path.join(tmp, "sig.der")
+          open(si_path, "wb").write(signing_input)
+          subprocess.run(["openssl", "dgst", "-sha256", "-sign", key_path, "-out", sig_path, si_path], check=True)
+          der = open(sig_path, "rb").read()
+          def read_len(buf, i):
+              b = buf[i]
+              if b < 0x80: return b, i + 1
+              n = b & 0x7F
+              return int.from_bytes(buf[i+1:i+1+n], "big"), i + 1 + n
+          _, idx = read_len(der, 1)
+          vals = []
+          for _ in range(2):
+              ln, j = read_len(der, idx + 1)
+              vals.append(der[j:j+ln].lstrip(b"\x00").rjust(32, b"\x00"))
+              idx = j + ln
+          token = signing_input.decode() + "." + b64url(vals[0] + vals[1])
+          open(token_path, "w").write(token)
+          os.chmod(token_path, 0o600)
+          print("JWT generated")
+          PYEOF
+
+      - name: Fetch submissions with screenshots and download images
+        run: |
+          mkdir -p shots
+          python3 - <<'PYEOF'
+          import json, os, urllib.error, urllib.parse, urllib.request
+          tmp = os.environ["RUNNER_TEMP"]
+          token = open(os.path.join(tmp, "token.txt")).read().strip()
+          BASE = "https://api.appstoreconnect.apple.com"
+          def get(url):
+              req = urllib.request.Request(url, headers={"Authorization": f"Bearer {token}"})
+              try:
+                  with urllib.request.urlopen(req) as r:
+                      return json.load(r), r.status
+              except urllib.error.HTTPError as e:
+                  body = e.read().decode("utf-8", "replace")
+                  try: return json.loads(body), e.code
+                  except Exception: return {"errors": [{"status": str(e.code), "title": body[:300]}]}, e.code
+          apps, _ = get(BASE + "/v1/apps?" + urllib.parse.urlencode({"filter[bundleId]": os.environ["BUNDLE_ID"]}))
+          app_id = apps["data"][0]["id"]
+          print("app_id:", app_id)
+          subs, status = get(f"{BASE}/v1/apps/{app_id}/betaFeedbackScreenshotSubmissions?" + urllib.parse.urlencode({"include": "build,screenshots", "limit": "20"}))
+          print("submissions status:", status)
+          if subs.get("errors"):
+              print(json.dumps(subs["errors"], ensure_ascii=False)[:1000])
+          # index included resources
+          shots_by_id = {}
+          for inc in subs.get("included", []):
+              print("included:", inc.get("type"), json.dumps(inc.get("attributes", {}), ensure_ascii=False)[:600])
+              if inc.get("type") == "betaFeedbackScreenshots":
+                  shots_by_id[inc["id"]] = inc
+          for it in subs.get("data", []):
+              a = it.get("attributes", {})
+              print("SUBMISSION", it["id"], a.get("createdDate"), "comment:", a.get("comment"))
+              rel = it.get("relationships", {}).get("screenshots", {}).get("data") or []
+              for r in rel:
+                  sid = r["id"]
+                  res = shots_by_id.get(sid, {})
+                  attrs = res.get("attributes", {})
+                  print("  screenshot", sid, json.dumps(attrs, ensure_ascii=False)[:800])
+                  # try common URL locations
+                  url = None
+                  for k in ("url", "imageUrl", "downloadUrl", "href"):
+                      if isinstance(attrs.get(k), str) and attrs[k].startswith("http"):
+                          url = attrs[k]; break
+                  if url is None:
+                      # fetch the resource itself; some APIs expose file URL via links/attributes on GET
+                      one, st = get(f"{BASE}/v1/betaFeedbackScreenshots/{sid}")
+                      print("  GET one status:", st, json.dumps(one, ensure_ascii=False)[:800])
+                      oa = (one.get("data") or {}).get("attributes", {})
+                      for k in ("url", "imageUrl", "downloadUrl", "href"):
+                          if isinstance(oa.get(k), str) and oa[k].startswith("http"):
+                              url = oa[k]; break
+                  if url:
+                      fn = f"shots/{it['id'][:8]}_{sid[:8]}.png"
+                      try:
+                          urllib.request.urlretrieve(url, fn)
+                          print("  downloaded:", fn, os.path.getsize(fn))
+                      except Exception as ex:
+                          print("  download failed:", ex)
+          PYEOF
+          ls -la shots || true
+
+      - name: Upload screenshots artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: feedback-screenshots
+          path: shots/
+          if-no-files-found: warn
+
+      - name: Cleanup key and token
+        if: always()
+        run: rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/token.txt" "$RUNNER_TEMP/sig.der" "$RUNNER_TEMP/signing_input.txt"
