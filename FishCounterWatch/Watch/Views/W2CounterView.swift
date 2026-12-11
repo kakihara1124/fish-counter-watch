@@ -143,7 +143,7 @@ struct W2CounterView: View {
     private var limitLabel: String? {
         guard let limit = session.trip?.keepLimit else { return nil }
         if session.limitStatus == .reached { return "上限到達" }
-        return "キープ \(session.keptCount)/\(limit)"
+        return "キープ \(session.keptCount)/\(limit) 匹"
     }
 
     private func barButton(

@@ -189,13 +189,27 @@ final class WatchSessionModel {
 
     /// W1 の夜間切替ボタン（2026-12-11 実機フィードバック項目1）。
     ///
-    /// 現在の表示と逆の状態を Watch ローカルの上書きとして保存し、即座に
-    /// 反映する。上書きは UserDefaults に残るため、釣行中（W2）・再起動後も
-    /// 維持される。iPhone 側の設定（自動／ON／OFF）は変更しない。
-    /// プランで夜間モードが使えない場合は ON 側への切替が反映されない
+    /// タップのたびに3状態を循環する:
+    /// 設定に従う → 設定と逆向きに固定 → 設定と同じ向きに固定 → 設定に従う。
+    /// 上書きは UserDefaults に残るため、釣行中（W2）・再起動後も維持される。
+    /// iPhone 側の設定（自動／ON／OFF）は変更しない。プランで夜間モードが
+    /// 使えない場合は ON 側への切替が反映されない
     /// （`refreshNight` のゲートが従来どおり効く）。
-    func toggleNightMode() {
-        NightMode.watchOverride = !isNight
+    ///
+    /// 当初は「タップ＝反転、長押し＝上書き解除」にしていたが、長押し
+    /// ジェスチャ（`onLongPressGesture`）が同じ画面の他ボタンのタップ
+    /// 認識と競合し、本命ボタンが短タップで反応しなくなる実機不具合が
+    /// 出たため（2026-12-12 実機フィードバック）、長押しは廃止して
+    /// タップのサイクルに一本化した。
+    func cycleNightMode() {
+        let bySetting = NightMode.isNightBySetting()
+        if let current = NightMode.watchOverride {
+            // 設定と同じ向きの上書きは「解除して設定に戻す」、
+            // 逆向きの上書きは「設定の向きに固定し直す」。
+            NightMode.watchOverride = (current == bySetting) ? nil : bySetting
+        } else {
+            NightMode.watchOverride = !bySetting
+        }
         refreshNight()
     }
 
@@ -206,11 +220,9 @@ final class WatchSessionModel {
         FeatureGate.canUseNightMode(plan: currentPlan)
     }
 
-    /// その場上書きを解除し、iPhone 設定（自動／ON／OFF）に従う状態に戻す
-    /// （W1 切替ボタンの長押し。独立レビュー 中 指摘: 解除経路の欠落）。
-    func clearNightOverride() {
-        NightMode.watchOverride = nil
-        refreshNight()
+    /// Watch のその場上書きが付いているか（W1 切替ボタンの状態表示用）。
+    var hasNightOverride: Bool {
+        NightMode.watchOverride != nil
     }
 
     /// 配信された設定を W1 の初期値・並び順へ反映し直す（復帰時に呼ぶ）。

@@ -67,11 +67,17 @@ enum UITestSeed {
         }
     }
 
+    /// デモ用の魚種を用意する。プリセット（アジ・マダイ・アオリイカ）を
+    /// 投入したうえで、撮影・テストで使う魚種はカスタム魚種として追加する
+    /// （プリセット3種化に伴い、サワラ等はプリセットに含まれなくなった）。
     private static func seedPresets(repository: TripRepository) throws -> [String: Species] {
         _ = try repository.seedSpeciesPresets(
             SpeciesPresets.japan,
             regionPresetID: SpeciesPresets.japanRegionID
         )
+        for name in ["サワラ", "メバル", "トラウト", "タイ", "ブリ"] {
+            _ = try repository.addSpecies(name: name)
+        }
         let candidates = try repository.speciesCandidates()
         return Dictionary(uniqueKeysWithValues: candidates.map { ($0.name, $0) })
     }

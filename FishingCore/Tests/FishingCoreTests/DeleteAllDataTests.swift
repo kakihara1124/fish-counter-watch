@@ -102,22 +102,22 @@ final class DeleteAllDataTests: XCTestCase {
         let presets = try repository.seedSpeciesPresets(
             SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
         )
-        let presetSawara = try XCTUnwrap(presets.first { $0.name == "サワラ" })
+        let presetAji = try XCTUnwrap(presets.first { $0.name == "アジ" })
         // プリセット投入後に同名カスタムは作れない（名前一意性）ため、
         // カスタム側を先に用意した状態を再現する: プリセットを削除し、
         // 同名をカスタムとして追加し直してから全削除する。
-        _ = try repository.deleteSpecies(id: presetSawara.id)
-        let custom = try repository.addSpecies(name: "サワラ")
+        _ = try repository.deleteSpecies(id: presetAji.id)
+        let custom = try repository.addSpecies(name: "アジ")
         XCTAssertNil(custom.regionPresetID)
-        XCTAssertNotEqual(custom.id, presetSawara.id)
+        XCTAssertNotEqual(custom.id, presetAji.id)
 
         _ = try repository.deleteAllUserData()
         let reseeded = try repository.reseedSpeciesPresets(
             SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID
         )
-        let revivedSawara = try XCTUnwrap(reseeded.first { $0.name == "サワラ" })
-        XCTAssertEqual(revivedSawara.id, presetSawara.id)
-        XCTAssertEqual(revivedSawara.regionPresetID, SpeciesPresets.japanRegionID)
+        let revivedAji = try XCTUnwrap(reseeded.first { $0.name == "アジ" })
+        XCTAssertEqual(revivedAji.id, presetAji.id)
+        XCTAssertEqual(revivedAji.regionPresetID, SpeciesPresets.japanRegionID)
     }
 
     func testDeleteAllPersistsAcrossNewContext() throws {

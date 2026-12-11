@@ -96,6 +96,13 @@ enum NightMode {
             return override
         }
         #endif
+        return isNightBySetting(at: date, calendar: calendar)
+    }
+
+    /// 設定（iPhone 配信値／端末ローカル設定）だけでの夜間判定。
+    /// Watch のその場上書きは見ない（W1 切替ボタンの3状態サイクルが、
+    /// 「設定の向き」と「上書きの向き」を比べるために使う）。
+    static func isNightBySetting(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
         switch effectiveSetting {
         case .on:
             return true

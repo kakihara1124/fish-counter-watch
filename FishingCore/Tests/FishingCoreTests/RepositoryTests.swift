@@ -131,26 +131,27 @@ final class TripRepositoryTests: XCTestCase {
 
     func testSeedPresetsIsIdempotentAndDoesNotResurrectDeleted() throws {
         let inserted = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
-        XCTAssertEqual(inserted.count, 18)
-        XCTAssertEqual(try repository.speciesCandidates().count, 18)
+        XCTAssertEqual(inserted.count, 3)
+        XCTAssertEqual(try repository.speciesCandidates().count, 3)
 
         // 2回目は重複投入しない
         let second = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
         XCTAssertEqual(second.count, 0)
 
         // ユーザーが消した魚種は再投入で復活しない
-        let sawara = try repository.speciesCandidates().first { $0.name == "サワラ" }
-        let sawaraID = try XCTUnwrap(sawara).id
-        try repository.deleteSpecies(id: sawaraID)
+        let madai = try repository.speciesCandidates().first { $0.name == "マダイ" }
+        let madaiID = try XCTUnwrap(madai).id
+        try repository.deleteSpecies(id: madaiID)
         let third = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
         XCTAssertEqual(third.count, 0)
-        XCTAssertEqual(try repository.speciesCandidates().count, 17)
+        XCTAssertEqual(try repository.speciesCandidates().count, 2)
     }
 
-    /// 項目7の移行措置: プリセット由来・未使用の魚種だけが論理削除され、
+    /// 項目7の移行措置（旧）: プリセット由来・未使用の魚種だけが論理削除され、
     /// 実績のあるプリセット魚種とカスタム魚種は残る。
+    /// 対象は旧18種プリセットが入った状態なので、投入は旧リストで行う。
     func testDeleteUnusedPresetSpeciesKeepsUsedAndCustomSpecies() throws {
-        _ = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
+        _ = try repository.seedSpeciesPresets(SpeciesPresets.japanLegacy, regionPresetID: SpeciesPresets.japanRegionID)
         let custom = try repository.addSpecies(name: "自家製魚種")
 
         // サワラにだけ実績を作る
@@ -173,6 +174,109 @@ final class TripRepositoryTests: XCTestCase {
         // 冪等: 2回目は対象なし
         let second = try repository.deleteUnusedPresetSpecies(regionPresetID: SpeciesPresets.japanRegionID)
         XCTAssertEqual(second.count, 0)
+    }
+
+    // MARK: - プリセット改定（18種 → 3種）の移行措置
+
+    /// 新規インストール相当（空のストア）では、新3種の投入だけが行われる。
+    func testReviseJapanPresetsOnEmptyStoreSeedsOnlyThree() throws {
+        let result = try repository.reviseJapanPresets()
+        XCTAssertEqual(result.deleted.count, 0)
+        XCTAssertEqual(Set(result.restored.map(\.name)), ["アジ", "マダイ", "アオリイカ"])
+        XCTAssertEqual(
+            Set(try repository.speciesCandidates().map(\.name)),
+            ["アジ", "マダイ", "アオリイカ"]
+        )
+        XCTAssertTrue(try repository.speciesCandidates().allSatisfy {
+            $0.regionPresetID == SpeciesPresets.japanRegionID
+        })
+    }
+
+    /// 旧18種が入った状態からの移行: 新3種に含まれない旧プリセットは
+    /// ヒット実績があっても論理削除され、カスタム魚種は残る。
+    /// 削除された魚種でも履歴の名前解決とヒット自体は残る。
+    func testReviseJapanPresetsRemovesLegacySpeciesEvenWithHits() throws {
+        _ = try repository.seedSpeciesPresets(SpeciesPresets.japanLegacy, regionPresetID: SpeciesPresets.japanRegionID)
+        let custom = try repository.addSpecies(name: "自家製魚種")
+
+        // カワハギ（旧プリセット・新3種に含まれない）に実績を作る
+        let kawahagi = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "カワハギ" })
+        let trip = try repository.startTrip()
+        try repository.addHit(tripID: trip.id, speciesID: kawahagi.id)
+        try repository.addHit(tripID: trip.id, speciesID: kawahagi.id)
+
+        let result = try repository.reviseJapanPresets()
+
+        // 削除対象は旧18種のうち新3種と重なるアジを除いた17種。
+        // 復活・作成はマダイとアオリイカの2種（アジは有効なまま残る）。
+        XCTAssertEqual(result.deleted.count, 17)
+        XCTAssertEqual(Set(result.restored.map(\.name)), ["マダイ", "アオリイカ"])
+        let deletedNames = Set(result.deleted.map(\.name))
+        XCTAssertTrue(deletedNames.contains("カワハギ"))
+        XCTAssertTrue(deletedNames.contains("サワラ"))
+        XCTAssertFalse(deletedNames.contains("アジ"))
+
+        let remainingNames = Set(try repository.speciesCandidates().map(\.name))
+        XCTAssertEqual(remainingNames, ["アジ", "マダイ", "アオリイカ", "自家製魚種"])
+        XCTAssertEqual(try repository.speciesName(id: custom.id), "自家製魚種")
+
+        // 履歴は壊れない: 名前が引けて、ヒットも有効なまま残る
+        XCTAssertEqual(try repository.speciesName(id: kawahagi.id), "カワハギ")
+        XCTAssertEqual(try repository.allValidHits().filter { $0.speciesID == kawahagi.id }.count, 2)
+    }
+
+    /// v1移行を経た実機の状態（未使用プリセットは削除済み・実績のある
+    /// 旧プリセットだけが残っている）でも、本移行が正しく走る:
+    /// アジは同じ ID で復活し、マダイ・アオリイカが新規に入り、
+    /// 実績のあるサワラ・カワハギは消える。
+    func testReviseJapanPresetsAfterV1Migration() throws {
+        _ = try repository.seedSpeciesPresets(SpeciesPresets.japanLegacy, regionPresetID: SpeciesPresets.japanRegionID)
+        let ajiBefore = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "アジ" })
+        let sawara = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "サワラ" })
+        let kawahagi = try XCTUnwrap(try repository.speciesCandidates().first { $0.name == "カワハギ" })
+        let trip = try repository.startTrip()
+        try repository.addHit(tripID: trip.id, speciesID: sawara.id)
+        try repository.addHit(tripID: trip.id, speciesID: kawahagi.id)
+
+        // v1移行（未使用プリセットの整理）を先に実行した状態を再現
+        _ = try repository.deleteUnusedPresetSpecies(regionPresetID: SpeciesPresets.japanRegionID)
+        XCTAssertNil(try repository.speciesCandidates().first { $0.name == "アジ" })
+
+        let result = try repository.reviseJapanPresets()
+        let remaining = try repository.speciesCandidates()
+        XCTAssertEqual(Set(remaining.map(\.name)), ["アジ", "マダイ", "アオリイカ"])
+        // アジは新規作成ではなく、v1で消えた個体が同じ ID で復活する
+        let revivedAji = try XCTUnwrap(remaining.first { $0.name == "アジ" })
+        XCTAssertEqual(revivedAji.id, ajiBefore.id)
+        XCTAssertTrue(result.restored.contains { $0.id == ajiBefore.id })
+        XCTAssertEqual(Set(result.deleted.map(\.name)), ["サワラ", "カワハギ"])
+    }
+
+    /// ユーザーが自分で追加した同名魚種（新プリセットと同名）は、
+    /// プリセットとして二重に作らず、そのまま使う。
+    func testReviseJapanPresetsKeepsUserAddedSpeciesWithSameName() throws {
+        let customMadai = try repository.addSpecies(name: "マダイ")
+        XCTAssertNil(customMadai.regionPresetID)
+
+        let result = try repository.reviseJapanPresets()
+        let candidates = try repository.speciesCandidates()
+        XCTAssertEqual(candidates.filter { $0.name == "マダイ" }.count, 1)
+        XCTAssertEqual(candidates.first { $0.name == "マダイ" }?.id, customMadai.id)
+        XCTAssertFalse(result.restored.contains { $0.name == "マダイ" })
+        XCTAssertEqual(Set(candidates.map(\.name)), ["アジ", "マダイ", "アオリイカ"])
+    }
+
+    /// 冪等: 2回目の移行では何も変わらない。
+    func testReviseJapanPresetsIsIdempotent() throws {
+        _ = try repository.seedSpeciesPresets(SpeciesPresets.japanLegacy, regionPresetID: SpeciesPresets.japanRegionID)
+        _ = try repository.reviseJapanPresets()
+        let second = try repository.reviseJapanPresets()
+        XCTAssertEqual(second.deleted.count, 0)
+        XCTAssertEqual(second.restored.count, 0)
+        XCTAssertEqual(
+            Set(try repository.speciesCandidates().map(\.name)),
+            ["アジ", "マダイ", "アオリイカ"]
+        )
     }
 
     // MARK: - 場所の後付け
@@ -405,12 +509,12 @@ final class TripRepositoryTests: XCTestCase {
 
     func testSeedDoesNotDuplicateManuallyAddedSpecies() throws {
         // ユーザーが手動で同名魚種を追加済みの状態でプリセットを投入しても二重にならない
-        try repository.addSpecies(name: "タイ")
+        try repository.addSpecies(name: "アジ")
         let inserted = try repository.seedSpeciesPresets(SpeciesPresets.japan, regionPresetID: SpeciesPresets.japanRegionID)
-        XCTAssertEqual(inserted.count, 17, "タイ以外の17種だけが投入される")
+        XCTAssertEqual(inserted.count, 2, "アジ以外の2種だけが投入される")
         let candidates = try repository.speciesCandidates()
-        XCTAssertEqual(candidates.count, 18)
-        XCTAssertEqual(candidates.filter { $0.name == "タイ" }.count, 1)
+        XCTAssertEqual(candidates.count, 3)
+        XCTAssertEqual(candidates.filter { $0.name == "アジ" }.count, 1)
     }
 
     // MARK: - 削除済み Trip の Hit の除外（レビュー 1-3）

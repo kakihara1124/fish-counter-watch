@@ -647,6 +647,89 @@ public final class TripRepository {
         return targets
     }
 
+    /// プリセット改定（18種 → 3種）への移行措置の結果。
+    public struct PresetRevisionResult {
+        /// 今回論理削除した旧プリセット魚種。
+        public let deleted: [Species]
+        /// 今回候補に復帰・新規投入した新プリセット魚種（復活＋新規作成）。
+        public let restored: [Species]
+    }
+
+    /// 日本プリセットの改定（18種 → 3種）を既存データへ適用する
+    /// （2026-12-12 ユーザー指示: 「プリセットは3種類（アジ・マダイ・
+    /// アオリイカ）でいい」）。
+    ///
+    /// 処理内容:
+    /// 1. **旧プリセットの整理**: プリセット由来（regionPresetID 一致）で
+    ///    旧18種リストに載り、新3種に含まれない魚種を論理削除する。
+    ///    ヒット実績の有無は問わない（ユーザーの明示指示）。論理削除のため
+    ///    過去 Hit の履歴表示の名前解決は壊れず、同期でも削除として伝播する。
+    ///    ユーザーが改名したプリセット魚種（旧リストに無い名前）は
+    ///    「ユーザーの魚種」とみなして対象にしない。カスタム魚種
+    ///    （regionPresetID が nil または不一致）には触れない。
+    /// 2. **新プリセットの保証**: 新3種が候補に揃うようにする。同名の有効な
+    ///    魚種（由来問わず）があればそのまま使う。前ラウンドの移行で
+    ///    論理削除されたプリセット由来の同名魚種は復活させる。同名が
+    ///    カスタム魚種として論理削除済みのだけの場合は、ユーザーの削除を
+    ///    尊重して復活も新規作成もしない。
+    ///
+    /// 空のストア（新規インストール相当）で呼ぶと新3種の投入だけが行われ、
+    /// 初期投入もこのメソッドで兼ねる。冪等（2回目は変更なし）。
+    @discardableResult
+    public func reviseJapanPresets() throws -> PresetRevisionResult {
+        let regionPresetID = SpeciesPresets.japanRegionID
+        let newItems = SpeciesPresets.japan
+        let newNames = Set(newItems.map(\.name))
+        let legacyNames = SpeciesPresets.japanLegacyNames
+        let all = try context.fetch(FetchDescriptor<Species>())
+
+        // 1. 旧プリセットの整理（実績の有無を問わず論理削除）
+        var deleted: [Species] = []
+        for species in all
+        where species.regionPresetID == regionPresetID
+            && !species.isLogicallyDeleted
+            && legacyNames.contains(species.name)
+            && !newNames.contains(species.name) {
+            species.isLogicallyDeleted = true
+            species.updatedAt = Date()
+            deleted.append(species)
+        }
+
+        // 2. 新プリセットの保証（復活 or 新規作成）
+        var restored: [Species] = []
+        for item in newItems {
+            let sameName = all.filter { $0.name == item.name }
+            if sameName.contains(where: { !$0.isLogicallyDeleted }) {
+                continue // 有効な同名魚種がある（由来問わずそれを使う）
+            }
+            if let presetOrigin = sameName.first(where: {
+                $0.regionPresetID == regionPresetID && $0.isLogicallyDeleted
+            }) {
+                presetOrigin.isLogicallyDeleted = false
+                presetOrigin.updatedAt = Date()
+                restored.append(presetOrigin)
+            } else if sameName.isEmpty {
+                let created = Species(
+                    name: item.name,
+                    sortOrder: item.sortOrder,
+                    regionPresetID: regionPresetID
+                )
+                context.insert(created)
+                restored.append(created)
+            }
+            // 同名がカスタム魚種（論理削除済み）だけの場合は何もしない。
+        }
+
+        guard !deleted.isEmpty || !restored.isEmpty else {
+            return PresetRevisionResult(deleted: [], restored: [])
+        }
+        try context.save()
+        for species in deleted + restored {
+            emit(.species(SpeciesDTO(species)))
+        }
+        return PresetRevisionResult(deleted: deleted, restored: restored)
+    }
+
     // MARK: - 場所（Place）
 
     /// 場所マスタの一覧（論理削除済みを除く）。

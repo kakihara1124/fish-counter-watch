@@ -75,7 +75,10 @@ struct SpeciesListView: View {
                                     .foregroundStyle(palette.textSub)
                             }
                         }
-                        .padding(.vertical, 2)
+                        // 行全体をヒット領域にし、縦も広げて短タップを拾いやすくする
+                        // （carousel リストは行タップが不安定な既知の癖があるため）
+                        .padding(.vertical, 6)
+                        .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .disabled(locked)
@@ -90,6 +93,7 @@ struct SpeciesListView: View {
                         .foregroundStyle(palette.pillText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 4)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
                 .listRowBackground(

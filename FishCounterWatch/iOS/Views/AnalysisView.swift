@@ -7,9 +7,10 @@ import FishingCore
 /// 月別推移、時間帯別。集計は FishingCore の `TripAnalytics`（純関数）が担い、
 /// ここは表示に徹する。
 ///
-/// 原則: 予測・断定・おすすめは出さない。事実と分布だけを並べ、
-/// 全ての表示に母数（n=）を併記する。釣行3回未満の分布表示は
-/// 「データが貯まると表示されます」にする（要件の母数併記ルール）。
+/// 原則: 予測・断定・おすすめは出さない。事実と分布だけを並べる。
+/// 数字には単位（匹・回）を付け、見出しに母数注記（n= 等）は付けない
+/// （2026-12-12 ユーザー指示）。釣行3回未満の分布表示は
+/// 「データが貯まると表示されます」にする。
 /// 潮まわり別・クロス集計などの条件分析はフェーズB。
 struct AnalysisView: View {
     @Environment(PhoneModel.self) private var model
@@ -99,7 +100,7 @@ struct AnalysisView: View {
             }
             .phoneListRow()
         } header: {
-            Text("実績（n=釣行 \(summary.tripCount) 回）").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+            Text("実績").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -142,13 +143,14 @@ struct AnalysisView: View {
                         label: model.name(for: row.speciesID),
                         value: row.count,
                         maxValue: maxCount,
-                        trailing: String(format: "%.0f%%", row.share * 100)
+                        trailing: String(format: "%.0f%%", row.share * 100),
+                        valueText: "\(row.count)匹"
                     )
                     .phoneListRow()
                 }
             }
         } header: {
-            Text("魚種別（累計・構成比）n=\(summary.totalCount) 匹").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+            Text("魚種別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -168,13 +170,14 @@ struct AnalysisView: View {
                         label: "\(bucket.year)/\(bucket.month)",
                         value: bucket.totalCount,
                         maxValue: maxCount,
-                        trailing: "\(bucket.tripCount) 回"
+                        trailing: "\(bucket.tripCount)回",
+                        valueText: "\(bucket.totalCount)匹"
                     )
                     .phoneListRow()
                 }
             }
         } header: {
-            Text("月別推移（総匹数）n=釣行 \(summary.tripCount) 回").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+            Text("月別推移").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -188,12 +191,13 @@ struct AnalysisView: View {
                 FlatBarRow(
                     label: "\(bucket.hour)時",
                     value: bucket.count,
-                    maxValue: maxCount
+                    maxValue: maxCount,
+                    valueText: "\(bucket.count)匹"
                 )
                 .phoneListRow()
             }
         } header: {
-            Text("時間帯別（ヒット数）n=\(summary.totalCount) 匹").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+            Text("時間帯別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 }

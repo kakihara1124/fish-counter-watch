@@ -59,10 +59,10 @@ enum TripDateText {
         formatter("H:mm", timeZoneID: timeZoneID).string(from: date)
     }
 
-    /// 経過時間 "2:15"（時:分）。24時間以上は "26:05" のように時を積み上げる。
+    /// 経過時間 "2時間15分" ／ "32分"（単位付き。時:分 の時計式表記は
+    /// 単位がなく分かりにくいという 2026-12-12 の単位付け方針に合わせる）。
     static func elapsed(from start: Date, to end: Date) -> String {
-        let seconds = max(0, Int(end.timeIntervalSince(start)))
-        return String(format: "%d:%02d", seconds / 3600, (seconds % 3600) / 60)
+        duration(from: start, to: end)
     }
 
     /// 所要時間 "5時間12分" ／ "32分"。

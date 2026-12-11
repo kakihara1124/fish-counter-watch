@@ -107,7 +107,7 @@ struct ComplicationView: View {
                         .monospacedDigit()
                     Text("匹")
                         .font(.system(size: 10))
-                    Text("合計 \(data.totalCount)")
+                    Text("合計 \(data.totalCount)匹")
                         .font(.system(size: 10))
                 }
             }

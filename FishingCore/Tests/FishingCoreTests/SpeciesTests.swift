@@ -3,20 +3,33 @@ import XCTest
 
 final class SpeciesPresetsTests: XCTestCase {
 
-    func testJapanPresetHas18SpeciesInDefinedOrder() {
+    func testJapanPresetHas3SpeciesInDefinedOrder() {
+        // 2026-12-12 ユーザー指示: プリセットはアジ・マダイ・アオリイカの3種。
         let names = SpeciesPresets.japan.map(\.name)
-        XCTAssertEqual(names.count, 18)
-        XCTAssertEqual(names.first, "サワラ")
-        XCTAssertEqual(names.last, "イシダイ")
-        XCTAssertEqual(Set(names).count, 18, "重複した魚種名がないこと")
-        XCTAssertEqual(SpeciesPresets.japan.map(\.sortOrder), Array(0..<18))
+        XCTAssertEqual(names, ["アジ", "マダイ", "アオリイカ"])
+        XCTAssertEqual(Set(names).count, 3, "重複した魚種名がないこと")
+        XCTAssertEqual(SpeciesPresets.japan.map(\.sortOrder), Array(0..<3))
     }
 
     func testMakeJapanSpecies() {
         let species = SpeciesPresets.makeJapanSpecies()
-        XCTAssertEqual(species.count, 18)
+        XCTAssertEqual(species.count, 3)
         XCTAssertTrue(species.allSatisfy { $0.regionPresetID == SpeciesPresets.japanRegionID })
         XCTAssertTrue(species.allSatisfy { !$0.isLogicallyDeleted })
+    }
+
+    func testJapanLegacyKeepsOld18NamesForMigration() {
+        // 移行措置の名寄せ用に、旧18種のリストは定義として残す。
+        let legacy = SpeciesPresets.japanLegacy
+        XCTAssertEqual(legacy.count, 18)
+        XCTAssertEqual(Set(legacy.map(\.name)).count, 18)
+        XCTAssertTrue(SpeciesPresets.japanLegacyNames.contains("サワラ"))
+        XCTAssertTrue(SpeciesPresets.japanLegacyNames.contains("カワハギ"))
+        // 新3種のうち旧リストに無いのはマダイとアオリイカ（アジは旧にもある）
+        XCTAssertEqual(
+            Set(SpeciesPresets.japan.map(\.name)).subtracting(SpeciesPresets.japanLegacyNames),
+            ["マダイ", "アオリイカ"]
+        )
     }
 }
 

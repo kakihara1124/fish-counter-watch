@@ -39,6 +39,10 @@ struct FlatBarRow: View {
     var color: Color = PhonePalette.action
     /// 値の後ろに添える補助表記（例: "38%" や "3回"）。
     var trailing: String? = nil
+    /// 値の表示文字列そのもの（例: "16匹" や "20匹・3回"）。
+    /// 指定した場合は `value` の数字＋`trailing` の代わりにこれを1つ出す
+    /// （分析画面は単位付きの素直な数字だけにする方針。2026-12-12 ユーザー指示）。
+    var valueText: String? = nil
 
     var body: some View {
         HStack(spacing: 10) {
@@ -59,10 +63,17 @@ struct FlatBarRow: View {
             }
             .frame(height: 10)
             HStack(spacing: 4) {
-                Text("\(value)")
-                    .font(PhoneType.barValue)
-                    .monospacedDigit()
-                    .foregroundStyle(PhonePalette.text)
+                if let valueText {
+                    Text(valueText)
+                        .font(PhoneType.barValue)
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.text)
+                } else {
+                    Text("\(value)")
+                        .font(PhoneType.barValue)
+                        .monospacedDigit()
+                        .foregroundStyle(PhonePalette.text)
+                }
                 if let trailing {
                     Text(trailing)
                         .font(.system(size: 11))

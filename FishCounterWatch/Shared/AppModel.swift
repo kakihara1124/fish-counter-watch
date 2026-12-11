@@ -9,7 +9,7 @@ import FishingCore
 /// - `ModelContainer` の生成（FishingCore のファクトリ経由で両アプリの定義を揃える）
 /// - `TripRepository` の生成
 /// - `SyncCoordinator` の生成・起動・**保持**
-/// - 魚種プリセット廃止に伴う移行措置（未使用プリセットの一度きりの整理）
+/// - 魚種プリセット改定（18種 → 3種）に伴う移行措置（旧プリセットの整理と新3種の保証）
 ///
 /// ## 所有構造（レビュー N-1 への対応）
 ///
@@ -73,7 +73,7 @@ final class AppModel {
 
         setupSettingsDelivery()
 
-        removeUnusedPresetSpeciesIfNeeded()
+        revisePresetSpeciesIfNeeded()
 
         #if DEBUG
         // UI テスト専用のシード（起動引数があるときだけ動く。本番には含まれない）。
@@ -136,28 +136,34 @@ final class AppModel {
         return newID
     }
 
-    /// 魚種プリセットの廃止に伴う移行措置（2026-12-11 実機フィードバック項目7）。
+    /// 魚種プリセット改定（18種 → 3種）に伴う移行措置
+    /// （2026-12-12 実機フィードバック項目7の明確化）。
     ///
-    /// かつては初回起動時に地域プリセット（日本18種）を iPhone 側でのみ
-    /// 投入していたが、「初期プリセットいらない」という実機フィードバックを
-    /// 受けて廃止した。新規インストールでは魚種マスタは空から始まる
-    /// （Watch の W1 には iPhone での魚種追加を促す既存の案内が出る）。
+    /// 経緯: 当初は初回起動時に地域プリセット（日本18種）を iPhone 側でのみ
+    /// 投入していた。2026-12-11 の実機フィードバック「初期プリセット
+    /// いらない」を受け、前ラウンドでは未使用プリセットの整理（v1移行）を
+    /// 行ったが、ユーザーの真意は「プリセットは3種類（アジ・マダイ・
+    /// アオリイカ）でいい」だったため、本ラウンドで改定する。
     ///
-    /// 既存インストールにはプリセットが残っているため、移行として一度だけ、
-    /// プリセット由来でヒット実績のない魚種を論理削除する（実績のある魚種と
-    /// カスタム魚種は残す）。削除は同期で Watch にも伝播する。実行は投入と
-    /// 同じ理由で iPhone 側に寄せる（両端で別々に消すと ID は同じなので
-    /// 害はないが、発火回数を最小化するため）。
-    private func removeUnusedPresetSpeciesIfNeeded() {
+    /// 移行として一度だけ `reviseJapanPresets()` を実行する:
+    /// - 旧18種プリセット由来で新3種に含まれない魚種は、ヒット実績が
+    ///   あっても論理削除する（ユーザーの明示指示。履歴表示の名前は残る）
+    /// - 新3種は候補に揃える（v1移行で消えたアジは復活させる）
+    /// - ユーザーが自分で追加した魚種には触れない
+    ///
+    /// 新規インストールではこの移行がそのまま初期投入になる（空のストア
+    /// では新3種の投入だけが行われる）。削除・投入は同期で Watch にも
+    /// 伝播する。実行は iPhone 側に寄せる（両端で別々に走らせないため）。
+    /// 前ラウンドの v1 フラグとは独立した新しいフラグで管理するため、
+    /// v1 実行済みの実機でも本移行が一度だけ正しく走る。
+    private func revisePresetSpeciesIfNeeded() {
         #if os(iOS)
-        let key = "migration.removedUnusedPresets.v1"
+        let key = "migration.presetRevision.v2"
         guard !UserDefaults.standard.bool(forKey: key) else { return }
-        // フラグは削除が成功したときだけ立てる（独立レビュー 中 指摘:
+        // フラグは移行が成功したときだけ立てる（独立レビュー 中 指摘:
         // 失敗時に立てると二度と再実行されずプリセットが残り続ける）。
         do {
-            _ = try repository.deleteUnusedPresetSpecies(
-                regionPresetID: SpeciesPresets.japanRegionID
-            )
+            _ = try repository.reviseJapanPresets()
             UserDefaults.standard.set(true, forKey: key)
         } catch {
             // 次回起動時に再試行する。

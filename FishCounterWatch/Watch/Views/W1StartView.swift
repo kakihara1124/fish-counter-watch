@@ -38,6 +38,8 @@ struct W1StartView: View {
                         RoundedRectangle(cornerRadius: 14)
                             .stroke(palette.actionBright, lineWidth: 1.5)
                     )
+                    // 面全体をヒット領域として明示する（短タップの取りこぼし防止）
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
                 }
                 .buttonStyle(.plain)
             }
@@ -101,6 +103,7 @@ struct W1StartView: View {
                     .frame(maxWidth: .infinity)
                     .padding(.vertical, 13)
                     .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 14))
+                    .contentShape(RoundedRectangle(cornerRadius: 14))
             }
             .buttonStyle(.plain)
             .disabled(session.selectedSpeciesID == nil)
@@ -113,13 +116,16 @@ struct W1StartView: View {
         // 夜間モードのその場切替（2026-12-11 実機フィードバック項目1）。
         // 右上に置き、赤背景（夜間）⇔通常背景を Watch 側だけで切り替える。
         // アイコンは「押すと移る先」ではなく「いまの状態」を出す:
-        // 夜間中は月、通常時は太陽ではなく月への切替導線として月を出すと
-        // 意味が逆になるため、夜間=月（赤）／通常=太陽（緑）で状態表示し、
-        // タップで反転する。長押しで上書きを解除し iPhone 設定に戻す。
+        // 夜間=月（赤）／通常=太陽（緑）で状態表示する。タップのたびに
+        // 「設定に従う → 逆向きに固定 → 設定の向きに固定 → 設定に従う」と
+        // 循環する（上書きの解除もタップでたどり着ける）。
+        // 長押しは使わない: onLongPressGesture を置くと、同じ画面の
+        // 本命ボタン等のタップ認識が長押しの失敗待ちになり、短タップで
+        // 反応しなくなる実機不具合が出たため（2026-12-12 実機報告）。
         // 夜間モードが使えないプランではボタン自体を出さない（レビュー 中）。
         if session.canUseNightMode {
             Button {
-                session.toggleNightMode()
+                session.cycleNightMode()
             } label: {
                 Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
                     .font(.system(size: 13, weight: .bold))
@@ -128,12 +134,13 @@ struct W1StartView: View {
                     .background(palette.surface, in: Circle())
             }
             .buttonStyle(.plain)
-            .onLongPressGesture {
-                session.clearNightOverride()
-            }
             .padding(.top, 2)
             .padding(.trailing, 10)
-            .accessibilityLabel(session.isNight ? "夜間モードを解除" : "夜間モードにする")
+            .accessibilityLabel(
+                session.hasNightOverride
+                    ? (session.isNight ? "夜間モードで固定中。タップで切替" : "通常モードで固定中。タップで切替")
+                    : (session.isNight ? "夜間モード（設定どおり）。タップで切替" : "通常モード（設定どおり）。タップで切替")
+            )
             .accessibilityIdentifier("night-mode-toggle")
         }
         }
