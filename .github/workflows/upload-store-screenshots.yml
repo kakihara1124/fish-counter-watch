@@ -1,0 +1,110 @@
+name: Upload store screenshots (from capture artifact)
+
+# 手動実行専用。store-screenshots ワークフローの成果物（撮影済みPNG）を
+# 再利用し、表示タイプを正しい割当に直して ASC へアップロードだけを行う。
+#
+# 背景: API の screenshotDisplayType に APP_IPHONE_69 は存在しない。
+#   1320x2868 -> APP_IPHONE_67 / 1206x2622 -> APP_IPHONE_61 が正しい割当。
+# 初回実行（run 48989102840）では旧割当で APP_IPHONE_67 に 1206x2622 を
+# 入れてしまったため、このワークフローで全セットを正しく入れ直す
+# （アップロードスクリプト側が置換セマンティクスのため冪等）。
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: "撮影成果物を取得する store-screenshots の run ID"
+        required: true
+        default: "48989102840"
+
+jobs:
+  upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download captured screenshots artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: store-screenshots
+          run-id: ${{ inputs.run_id }}
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          path: downloaded
+
+      - name: Reorganize into correct display types
+        run: |
+          find downloaded -type f | sort
+          python3 - <<'PYEOF'
+          import os, shutil, struct, sys
+
+          def png_dims(path):
+              with open(path, "rb") as f:
+                  head = f.read(24)
+              if head[:8] != b"\x89PNG\r\n\x1a\n":
+                  return None
+              w, h = struct.unpack(">II", head[16:24])
+              return w, h
+
+          # (source dir in artifact, expected size, correct display type)
+          mapping = [
+              ("APP_IPHONE_69", (1320, 2868), "APP_IPHONE_67"),
+              ("APP_IPHONE_67", (1206, 2622), "APP_IPHONE_61"),
+              ("APP_WATCH_SERIES_10", (416, 496), "APP_WATCH_SERIES_10"),
+          ]
+          problems = []
+          for src_name, expected, display_type in mapping:
+              src_dir = os.path.join("downloaded", src_name)
+              dst_dir = os.path.join("upload-assets", display_type)
+              os.makedirs(dst_dir, exist_ok=True)
+              if not os.path.isdir(src_dir):
+                  problems.append(f"{src_name}: source dir missing")
+                  continue
+              for name in sorted(os.listdir(src_dir)):
+                  if not name.lower().endswith(".png"):
+                      continue
+                  src = os.path.join(src_dir, name)
+                  dims = png_dims(src)
+                  if dims != expected:
+                      problems.append(f"{src_name}/{name}: {dims} != {expected}")
+                      continue
+                  shutil.copyfile(src, os.path.join(dst_dir, name))
+                  print(f"{src_name}/{name} {dims} -> {display_type}/")
+              if not os.listdir(dst_dir):
+                  problems.append(f"{display_type}: EMPTY")
+          if problems:
+              print("PROBLEMS:", problems)
+              sys.exit(1)
+          print("reorganize OK")
+          PYEOF
+          find upload-assets -type f | sort
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Upload screenshots to ASC
+        run: python3 scripts/asc_store_screenshots.py upload-assets
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"

@@ -219,8 +219,7 @@ def process_set(c, loc_id, display_type, files):
         print(f"  VERIFY set {display_type}: {len(shots)} screenshot(s)")
         for s in shots:
             a = s["attributes"]
-            print(f"    - {a.get('fileName')} {a.get('imageWidth')}x{a.get('imageHeight')} "
-                  f"assetState={a.get('assetState')}")
+            print(f"    - {json.dumps(a, ensure_ascii=False)[:400]}")
     else:
         report_errors(f"VERIFY set {display_type}", st, raw)
 

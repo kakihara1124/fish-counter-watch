@@ -2,9 +2,13 @@ name: Store screenshots (capture + upload to ASC)
 
 # 手動実行専用。ストア掲載用スクリーンショットを必須サイズで撮影し、
 # App Store Connect のバージョン1.0（日本語）にアップロードする。
-#   iPhone 6.9インチ (1320x2868 / APP_IPHONE_69)
-#   iPhone 6.7インチ (1206x2622 / APP_IPHONE_67, Dynamic Island medium = 必須枠)
+#   iPhone 6.9インチ (1320x2868 / API表示タイプ APP_IPHONE_67)
+#   iPhone Dynamic Island medium (1206x2622 / APP_IPHONE_61, 必須枠)
 #   Apple Watch Series 46mm (416x496 / APP_WATCH_SERIES_10)
+# 注意: API の screenshotDisplayType に APP_IPHONE_69 は存在しない。
+# Apple は enum 名を据え置いて指すサイズクラスを更新しており、
+# 1320x2868 は APP_IPHONE_67、1206x2622 は APP_IPHONE_61 が正しい
+# （実測: APP_IPHONE_69 は 409 ENTITY_ERROR.ATTRIBUTE.TYPE）。
 # 審査提出は一切しない。
 on:
   workflow_dispatch:
@@ -177,14 +181,14 @@ jobs:
               return w, h
 
           sets = [
-              ("APP_IPHONE_69", "raw69", (1320, 2868), [
+              ("APP_IPHONE_67", "raw69", (1320, 2868), [
                   ("ios-01-home.png", "01-home.png"),
                   ("ios-03-history-detail.png", "02-history-detail.png"),
                   ("ios-30-tide-graph.png", "03-tide-graph.png"),
                   ("ios-04-analysis.png", "04-analysis.png"),
                   ("ios-13-plan-section.png", "05-plan.png"),
               ]),
-              ("APP_IPHONE_67", "raw67", (1206, 2622), [
+              ("APP_IPHONE_61", "raw67", (1206, 2622), [
                   ("ios-01-home.png", "01-home.png"),
                   ("ios-03-history-detail.png", "02-history-detail.png"),
                   ("ios-30-tide-graph.png", "03-tide-graph.png"),
