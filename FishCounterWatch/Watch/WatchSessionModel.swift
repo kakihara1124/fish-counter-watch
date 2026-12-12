@@ -276,12 +276,22 @@ final class WatchSessionModel {
         resolveSelectedField()
         refreshCumulativeCounts()
         if let active = try? repository.activeTrip() {
-            if trip?.id != active.id {
+            let isDifferentTrip = trip?.id != active.id
+            if isDifferentTrip {
                 tripPlan = storedTripPlan(for: active.id) ?? currentPlan
             }
             trip = active
             reloadTripData()
             if screen == .start || screen == .startSpecies || screen == .startField {
+                screen = .counter
+            } else if screen == .createSpecies,
+                      speciesListOrigin == .startSpecies || isDifferentTrip {
+                // 魚種作成画面が取り残される穴への対応:
+                // - 開始前（W1B から）の作成中なら、釣行が届いた以上そのまま
+                //   作成〜開始を続けると二重開始し得るため W2 へ寄せる。
+                // - 釣行中切替（W3 から）の作成中は、届いた釣行が現在の釣行と
+                //   同一なら作成画面に留まり（入力を破棄しない）、別物に
+                //   差し替わった場合だけ W2 へ寄せる。
                 screen = .counter
             }
         } else if trip != nil {
@@ -520,9 +530,8 @@ final class WatchSessionModel {
     /// 魚種リスト（W1B / W3）から新規作成画面へ。遷移元を記録しておき、
     /// キャンセル・作成後の戻り先と選択動作の分岐に使う。
     func goToCreateSpecies() {
-        if screen == .startSpecies || screen == .switchSpecies {
-            speciesListOrigin = screen
-        }
+        guard screen == .startSpecies || screen == .switchSpecies else { return }
+        speciesListOrigin = screen
         screen = .createSpecies
     }
 
@@ -551,8 +560,16 @@ final class WatchSessionModel {
             return
         }
         reloadCandidates()
-        if speciesListOrigin == .switchSpecies && isSpeciesLocked(species.id) {
-            screen = .switchSpecies
+        // 分岐の決定は FishingCore の純関数 `SpeciesCreationDecision` に委ねる
+        // （単体テストで固定済み）。ここでは画面遷移の実処理だけを行う。
+        let origin: SpeciesCreationOrigin =
+            speciesListOrigin == .switchSpecies ? .switching : .startSelection
+        if SpeciesCreationDecision.outcome(
+            origin: origin, isPlanLocked: isSpeciesLocked(species.id)
+        ) == .returnToListOnly {
+            // ロックされる魚種は選択せず、遷移元のリストへ戻す
+            // （作成した魚種はロック行として一覧に出る）。
+            screen = speciesListOrigin
             return
         }
         // chooseSpecies は現在の screen で分岐するため、先に遷移元の

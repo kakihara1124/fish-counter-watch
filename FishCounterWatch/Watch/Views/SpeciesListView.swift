@@ -39,12 +39,17 @@ struct SpeciesListView: View {
                     Button {
                         session.goToCreateSpecies()
                     } label: {
-                        Text("+ 新規作成")
-                            .font(.system(size: 13, weight: .bold))
-                            .foregroundStyle(palette.actionText)
-                            .padding(.horizontal, 22)
-                            .padding(.vertical, 8)
-                            .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
+                        // リスト行と同じく plus アイコン＋「新規作成」の表記に揃える。
+                        HStack(spacing: 4) {
+                            Image(systemName: "plus.circle.fill")
+                                .font(.system(size: 13))
+                            Text("新規作成")
+                                .font(.system(size: 13, weight: .bold))
+                        }
+                        .foregroundStyle(palette.actionText)
+                        .padding(.horizontal, 22)
+                        .padding(.vertical, 8)
+                        .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
                     }
                     .buttonStyle(.plain)
                     Button {
