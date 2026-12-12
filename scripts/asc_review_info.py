@@ -179,8 +179,12 @@ def main():
           f"copyright(before)={version['attributes'].get('copyright')!r}")
 
     # ---- latest VALID build ----
+    # NOTE: the builds relationship endpoint rejects the `sort` parameter
+    # (verified 2026-12-13: PARAMETER_ERROR.ILLEGAL), so sort client-side
+    # by uploadedDate (ISO 8601 strings sort chronologically).
     builds, st, raw_b = c.get_all(f"/v1/apps/{app_id}/builds",
-                                  params={"limit": 30, "sort": "-uploadedDate"})
+                                  params={"limit": 50})
+    builds.sort(key=lambda b: b["attributes"].get("uploadedDate") or "", reverse=True)
     if st >= 300:
         report_errors("GET builds", st, raw_b)
         return 1
