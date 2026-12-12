@@ -30,9 +30,12 @@ public enum MergeOutcome: String, Sendable, Equatable {
 ///   進行中 Trip への影響（表示名の解決）は読み取り側の責務
 /// - **全データ削除の世代（重大-2 対応で例外を追加）**: 全削除は通常の編集
 ///   競合ではなくユーザーの明示的な消去操作であるため、LWW の例外として
-///   削除世代で復活を抑止する。規則の詳細は `DeletionEpoch.swift`
-///   （`DeletionGuard`）を参照。世代は本処理が `SyncStateStore` へ永続化し、
-///   以後の受信判定に使う
+///   削除世代で復活を抑止する。さらに、世代以前に開始された釣行の
+///   削除スナップショット自体も LWW の例外として強制適用する
+///   （再レビュー 中-再1: 削除後に Watch 側で更新された Trip に対して
+///   削除スナップショットが stale になる残経路の対策）。規則の詳細は
+///   `DeletionEpoch.swift`（`DeletionGuard`）を参照。世代は本処理が
+///   `SyncStateStore` へ永続化し、以後の受信判定に使う
 ///
 /// 注意: 世代の記録を除き、本処理はコンテキストへ変更を加えるだけで
 /// save はしない。保存と ack 返信は呼び出し側（`SyncCoordinator`）の責務。
@@ -81,6 +84,19 @@ public enum RecordMerger {
         guard let existing = try fetchTrip(id: dto.id, in: context) else {
             context.insert(dto.makeModel())
             return .inserted
+        }
+        // 削除世代（中-再1 対応）: 世代以前に開始された釣行の削除
+        // スナップショットは LWW を経ずに強制適用する。削除後に Watch 側で
+        // 釣行が更新されている（魚種切替で updatedAt が進む等）と、削除
+        // スナップショット（updatedAt＝削除時刻）が stale 扱いになり、
+        // 削除済み釣行が Watch で active のまま残ってしまうため。
+        // 世代がない場合・世代より後に開始された釣行は従来どおり LWW
+        // （正規の削除競合の意味論を壊さない）。
+        if dto.isLogicallyDeleted,
+           let epoch = currentEpoch(in: context),
+           dto.startedAt <= epoch {
+            dto.apply(to: existing)
+            return .updated
         }
         switch decision(incoming: dto.updatedAt, existing: existing.updatedAt) {
         case .update:
