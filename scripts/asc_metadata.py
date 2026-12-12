@@ -232,23 +232,24 @@ def main():
           })
 
     # ---- age rating declaration: answer every question NONE / false ----
-    # Known question attributes of ageRatingDeclarations. Only keys actually
-    # present in the GET response are patched (API schema drift safe).
-    # ageRatingOverride / ageRatingOverrideV2 are mutually exclusive (HTTP 409
-    # when both are set) and kidsAgeBand is not a content question: skip all.
-    SKIP_KEYS = {"ageRatingOverride", "ageRatingOverrideV2", "kidsAgeBand"}
+    # The current questionnaire requires ALL question attributes in one PATCH
+    # (verified 2026-12-12: partial PATCH -> 409 ATTRIBUTE.REQUIRED).
+    # Lists below match the keys the API actually returns for this app.
+    # Non-question keys are never sent: the override pair (mutually exclusive),
+    # kidsAgeBand, regional rating fields (grac/korea), developerAgeRatingInfoUrl.
     ENUM_QUESTIONS = [
-        "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated",
-        "horrorOrFearThemes", "matureOrSuggestiveThemes",
-        "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
-        "sexualContentGraphicAndNudity", "sexualContentOrNudity",
-        "violenceCartoonOrFantasy", "violenceRealistic",
+        "alcoholTobaccoOrDrugUseOrReferences", "contests", "datingAndRelationships",
+        "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes",
+        "matureOrSuggestiveThemes", "medicalOrTreatmentInformation",
+        "profanityOrCrudeHumor", "sexualContentGraphicAndNudity",
+        "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
         "violenceRealisticProlongedGraphicOrSadistic",
     ]
     BOOL_QUESTIONS = [
-        "gambling", "lootBoxes", "unrestrictedWebAccess", "advertising",
-        "healthOrWellnessTopics", "messagingAndChat", "parentalControls",
-        "userGeneratedContent", "usersCanInteract", "ageAssurance",
+        "advertising", "ageAssurance", "gambling", "healthOrWellnessTopics",
+        "lootBox", "messagingAndChat", "parentalControls", "sharedLocation",
+        "socialMedia", "socialMediaAgeRestricted", "unrestrictedWebAccess",
+        "userGeneratedContent",
     ]
     st, ard = c.request("GET", f"/v1/appInfos/{info_id}/ageRatingDeclaration")
     if st == 200 and ard.get("data"):
@@ -256,21 +257,12 @@ def main():
         attrs = ard["data"].get("attributes") or {}
         new_attrs = {}
         for k in ENUM_QUESTIONS:
-            if k in attrs and k not in SKIP_KEYS:
+            if k in attrs:
                 new_attrs[k] = "NONE"
         for k in BOOL_QUESTIONS:
-            if k in attrs and k not in SKIP_KEYS:
+            if k in attrs:
                 new_attrs[k] = False
-        # any other non-null question keys returned by the API
-        for k, v in attrs.items():
-            if k in SKIP_KEYS or k in new_attrs or v is None:
-                continue
-            if isinstance(v, bool):
-                new_attrs[k] = False
-            elif isinstance(v, str):
-                new_attrs[k] = "NONE"
-        print(f"  ageRatingDeclaration id={ard_id}: answering {len(new_attrs)} questions NONE/false "
-              f"(present keys: {sorted(attrs.keys())})")
+        print(f"  ageRatingDeclaration id={ard_id}: answering {len(new_attrs)} questions NONE/false")
         patch(c, "ageRatingDeclaration", f"/v1/ageRatingDeclarations/{ard_id}",
               "ageRatingDeclarations", ard_id, attributes=new_attrs)
     else:
