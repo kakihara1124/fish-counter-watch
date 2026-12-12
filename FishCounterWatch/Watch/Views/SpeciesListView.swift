@@ -31,11 +31,22 @@ struct SpeciesListView: View {
                 // 理由と次のアクションを最小限の文言で出す。
                 VStack(spacing: 10) {
                     Spacer()
-                    Text("魚種がまだ登録されていません。iPhone側で魚種が登録されると表示されます")
+                    Text("魚種がまだ登録されていません。「新規作成」からその場で追加できます")
                         .font(.system(size: 12))
                         .foregroundStyle(palette.textSub)
                         .multilineTextAlignment(.center)
                         .padding(.horizontal, 16)
+                    Button {
+                        session.goToCreateSpecies()
+                    } label: {
+                        Text("+ 新規作成")
+                            .font(.system(size: 13, weight: .bold))
+                            .foregroundStyle(palette.actionText)
+                            .padding(.horizontal, 22)
+                            .padding(.vertical, 8)
+                            .background(palette.actionFill, in: RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
                     Button {
                         session.backFromSpeciesList()
                     } label: {
@@ -84,6 +95,33 @@ struct SpeciesListView: View {
                     .disabled(locked)
                     .listRowBackground(rowBackground(for: species, palette: palette))
                 }
+
+                // その場で魚種を新規作成する行（両モード共通）。
+                // 魚種行と同じ地（surface + border）で揃える。
+                Button {
+                    session.goToCreateSpecies()
+                } label: {
+                    HStack {
+                        Image(systemName: "plus.circle.fill")
+                            .font(.system(size: 15))
+                            .foregroundStyle(palette.actionBright)
+                        Text("新規作成")
+                            .font(.system(size: 15, weight: .bold))
+                            .foregroundStyle(palette.accent)
+                        Spacer()
+                    }
+                    .padding(.vertical, 6)
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .listRowBackground(
+                    RoundedRectangle(cornerRadius: 8)
+                        .fill(palette.surface)
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 8)
+                                .stroke(palette.border, lineWidth: 1.5)
+                        )
+                )
 
                 Button {
                     session.backFromSpeciesList()
