@@ -37,6 +37,10 @@ final class PhoneModel {
     private(set) var places: [Place] = []
     /// 場所 ID → 表示名（削除済み場所の名前も解決する）。
     private(set) var placeNames: [UUID: String] = [:]
+    /// フィールドマスタ（論理削除済みを除く、登録順＝sortOrder 昇順）。
+    private(set) var fields: [Field] = []
+    /// フィールド ID → 表示名（削除済みフィールドの名前も解決する）。
+    private(set) var fieldNames: [UUID: String] = [:]
     /// 魚種 ID → 累計ヒット数（頻度順ソート・設定画面の表示用）。
     private(set) var cumulativeCounts: [UUID: Int] = [:]
     /// 釣行 ID → 現在の魚種（進行中ミラー表示用）。
@@ -77,6 +81,7 @@ final class PhoneModel {
         currentSpeciesByTrip = currentMap
         candidates = (try? repo.speciesCandidates()) ?? []
         places = (try? repo.places()) ?? []
+        fields = (try? repo.fields()) ?? []
 
         let validHits = (try? repo.allValidHits()) ?? []
         cumulativeCounts = CatchStats.countBySpecies(validHits)
@@ -117,6 +122,19 @@ final class PhoneModel {
             }
         }
         placeNames = placeNameMap
+
+        var fieldNameMap: [UUID: String] = [:]
+        for field in fields {
+            fieldNameMap[field.id] = field.name
+        }
+        // 候補に無い（削除済み）フィールドの名前も、履歴表示のために解決する。
+        for trip in trips {
+            if let fieldID = trip.fieldID, fieldNameMap[fieldID] == nil,
+               let resolved = try? repo.field(id: fieldID) {
+                fieldNameMap[fieldID] = resolved.name
+            }
+        }
+        fieldNames = fieldNameMap
     }
 
     // MARK: - 派生値
@@ -183,6 +201,24 @@ final class PhoneModel {
         return placeNames[placeID]
     }
 
+    /// 釣行に付いたフィールド名。未設定は nil。
+    func fieldName(for trip: Trip) -> String? {
+        guard let fieldID = trip.fieldID else { return nil }
+        return fieldNames[fieldID]
+    }
+
+    /// 行表示用の魚種サマリ（匹数順に最大3種までを「、」でつなぎ、
+    /// 4種以上ある場合は末尾に「 ほか」を付ける）。ヒットがなければ nil。
+    func speciesSummary(for trip: Trip) -> String? {
+        let rows = breakdown(for: trip)
+        guard !rows.isEmpty else { return nil }
+        var text = rows.prefix(3).map(\.name).joined(separator: "、")
+        if rows.count > 3 {
+            text += " ほか"
+        }
+        return text
+    }
+
     /// 並び替えた候補魚種（設定の並び順モードに従う）。
     func orderedCandidates(mode: SpeciesSortMode) -> [Species] {
         SpeciesOrdering.sorted(candidates, counts: cumulativeCounts, mode: mode)
@@ -230,6 +266,11 @@ final class PhoneModel {
 
     func assignPlace(tripID: UUID, placeID: UUID?) {
         _ = try? repository.assignPlace(placeID: placeID, toTrip: tripID)
+        reload()
+    }
+
+    func assignField(tripID: UUID, fieldID: UUID?) {
+        _ = try? repository.setTripField(tripID: tripID, fieldID: fieldID)
         reload()
     }
 
@@ -348,11 +389,22 @@ final class PhoneModel {
                 placeByID[placeID] = resolved
             }
         }
+        // フィールドも魚種・場所と同じ方針: 候補に加え、釣行が参照する
+        // 削除済みフィールドも名前解決できるよう含める。
+        var fieldByID: [UUID: Field] = [:]
+        for field in fields { fieldByID[field.id] = field }
+        for trip in allTrips {
+            if let fieldID = trip.fieldID, fieldByID[fieldID] == nil,
+               let resolved = try? repository.field(id: fieldID) {
+                fieldByID[fieldID] = resolved
+            }
+        }
         return try? DataExport.jsonData(
             trips: allTrips,
             hits: validHits,
             species: Array(speciesByID.values),
-            places: Array(placeByID.values)
+            places: Array(placeByID.values),
+            fields: Array(fieldByID.values)
         )
     }
 
@@ -364,7 +416,8 @@ final class PhoneModel {
             trips: (try? repository.allTrips()) ?? [],
             hits: (try? repository.allValidHits()) ?? [],
             speciesName: { [speciesNames] id in speciesNames[id] },
-            placeName: { [placeNames] id in placeNames[id] }
+            placeName: { [placeNames] id in placeNames[id] },
+            fieldName: { [fieldNames] id in fieldNames[id] }
         )
     }
 
@@ -422,6 +475,30 @@ final class PhoneModel {
 
     func deleteSpecies(id: UUID) {
         _ = try? repository.deleteSpecies(id: id)
+        reload()
+    }
+
+    // MARK: - フィールドマスタ
+
+    func addField(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        _ = try? repository.addField(name: trimmed)
+        reload()
+    }
+
+    /// 改名。同名の別フィールドがある場合はリポジトリが拒否する（false を返す）。
+    @discardableResult
+    func renameField(id: UUID, to newName: String) -> Bool {
+        let trimmed = newName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return false }
+        let result = try? repository.renameField(id: id, to: trimmed)
+        reload()
+        return result != nil
+    }
+
+    func deleteField(id: UUID) {
+        _ = try? repository.deleteField(id: id)
         reload()
     }
 }

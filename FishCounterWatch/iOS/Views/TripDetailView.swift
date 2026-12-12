@@ -37,6 +37,8 @@ struct TripDetailView: View {
     }
 
     @State private var tideDay: TideDay?
+    /// 開始日の翌日分（日跨ぎ釣行のヒットをグラフに出すため。取得できなければ nil）。
+    @State private var tideNextDay: TideDay?
     @State private var tideStationName: String?
     @State private var tideLoadState: TideLoadState = .idle
 
@@ -171,6 +173,14 @@ struct TripDetailView: View {
             .pickerStyle(.segmented)
             .phoneListRow()
 
+            Picker("フィールド", selection: fieldBinding(trip)) {
+                Text("未設定").tag(UUID?.none)
+                ForEach(model.fields, id: \.id) { field in
+                    Text(field.name).tag(UUID?.some(field.id))
+                }
+            }
+            .phoneListRow()
+
             if trip.state == .active {
                 Button("釣行を終了する") {
                     model.finishTrip(trip.id)
@@ -238,6 +248,13 @@ struct TripDetailView: View {
         )
     }
 
+    private func fieldBinding(_ trip: Trip) -> Binding<UUID?> {
+        Binding(
+            get: { trip.fieldID },
+            set: { model.assignField(tripID: trip.id, fieldID: $0) }
+        )
+    }
+
     // MARK: - 場所（後付け。M7b）
 
     private func placeSection(_ trip: Trip) -> some View {
@@ -293,6 +310,17 @@ struct TripDetailView: View {
                 .listRowSeparator(.hidden)
 
                 Text("GPS記録あり（開始時の座標は端末内のみに保存されています）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                // 座標が無い釣行は地図を出さず、理由を正直に説明する
+                // （開始時に位置を取得できなかった場合に座標が残らない）。
+                Text("GPS記録なし")
+                    .font(.system(size: 14, weight: .semibold))
+                    .foregroundStyle(PhonePalette.text)
+                    .phoneListRow()
+                Text("この釣行では開始時に位置情報を取得できなかったため、地図は表示されません。Watch の位置情報の許可設定や、そのときの受信状況によって記録できないことがあります。")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
@@ -505,7 +533,7 @@ struct TripDetailView: View {
                         .phoneListRow()
                 case .loaded:
                     if let tideDay {
-                        tideCarte(trip, day: tideDay)
+                        tideCarte(trip, day: tideDay, nextDay: tideNextDay)
                     }
                 }
             }
@@ -516,21 +544,49 @@ struct TripDetailView: View {
 
     /// 潮位カーブ（気象庁の毎時潮位＝実データ）に満干潮の線とヒット時刻を重ねる。
     /// ヒット点の高さは毎時潮位の線形補間（表示上の近似。保存はしない。§4.4）。
-    private func tideCarte(_ trip: Trip, day: TideDay) -> some View {
+    ///
+    /// 日跨ぎ対応: 開始日と（取得できれば）翌日の2日分を連続表示し、
+    /// ヒットは全期間分をプロットする。補間はヒットが属する日の毎時潮位を使う。
+    private func tideCarte(_ trip: Trip, day: TideDay, nextDay: TideDay?) -> some View {
+        let days: [TideDay] = [day] + (nextDay.map { [$0] } ?? [])
         let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
-        let hourly: [(time: Date, level: Int)] = day.hourlyLevelsCm.enumerated().map {
-            (time: dayStart.addingTimeInterval(Double($0.offset) * 3600), level: $0.element)
-        }
+        let rangeEnd = dayStart.addingTimeInterval(Double(days.count) * 24 * 3600)
+        // 日ごとの開始時刻と毎時潮位点列（補間の所属日判定にも使う）。
+        let daySlices: [(start: Date, day: TideDay, points: [(time: Date, level: Int)])] =
+            days.enumerated().map { index, tideDayItem in
+                let start = dayStart.addingTimeInterval(Double(index) * 24 * 3600)
+                let points = tideDayItem.hourlyLevelsCm.enumerated().map {
+                    (time: start.addingTimeInterval(Double($0.offset) * 3600),
+                     level: $0.element)
+                }
+                return (start: start, day: tideDayItem, points: points)
+            }
+        let hourly = daySlices.flatMap(\.points)
+        let allEvents = days.flatMap(\.events).sorted { $0.time < $1.time }
         // 注: [Hit].filter の末尾クロージャは SwiftData の Predicate 版
         // オーバーロードに解決されてしまうため、明示ループで絞り込む。
         var hits: [Hit] = []
         for hit in model.validHits(for: trip.id)
-        where hit.caughtAt >= dayStart
-            && hit.caughtAt < dayStart.addingTimeInterval(24 * 3600) {
+        where hit.caughtAt >= dayStart && hit.caughtAt < rangeEnd {
             hits.append(hit)
+        }
+        // ヒット点の高さは、ヒットが属する日の毎時潮位で補間する。
+        func hitLevel(_ hit: Hit) -> Double {
+            let slice = daySlices.last { hit.caughtAt >= $0.start } ?? daySlices[0]
+            return Self.interpolatedLevel(
+                at: hit.caughtAt, hourlyLevelsCm: slice.day.hourlyLevelsCm,
+                dayStart: slice.start)
         }
         return Group {
             Chart {
+                ForEach(hourly, id: \.time) { point in
+                    AreaMark(
+                        x: .value("時刻", point.time),
+                        y: .value("潮位", point.level)
+                    )
+                    .interpolationMethod(.monotone)
+                    .foregroundStyle(PhonePalette.tide.opacity(0.18))
+                }
                 ForEach(hourly, id: \.time) { point in
                     LineMark(
                         x: .value("時刻", point.time),
@@ -538,24 +594,37 @@ struct TripDetailView: View {
                     )
                     .interpolationMethod(.monotone)
                     .foregroundStyle(PhonePalette.tide)
+                    .lineStyle(StrokeStyle(lineWidth: 2.5))
                 }
-                ForEach(day.events, id: \.time) { event in
+                ForEach(allEvents, id: \.time) { event in
                     RuleMark(x: .value("満干潮", event.time))
                         .foregroundStyle(PhonePalette.textSub.opacity(0.55))
                         .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                        .annotation(position: .top, alignment: .center) {
+                            Text(event.kind == .high ? "満潮" : "干潮")
+                                .font(.system(size: 9))
+                                .foregroundStyle(PhonePalette.textSub)
+                        }
+                }
+                // ヒットは縁取りのある二重丸（外側=地色の大きい丸、内側=warn 色）。
+                ForEach(hits, id: \.id) { hit in
+                    PointMark(
+                        x: .value("ヒット", hit.caughtAt),
+                        y: .value("潮位", hitLevel(hit))
+                    )
+                    .foregroundStyle(PhonePalette.surface)
+                    .symbolSize(130)
                 }
                 ForEach(hits, id: \.id) { hit in
                     PointMark(
                         x: .value("ヒット", hit.caughtAt),
-                        y: .value("潮位", Self.interpolatedLevel(
-                            at: hit.caughtAt, hourlyLevelsCm: day.hourlyLevelsCm,
-                            dayStart: dayStart))
+                        y: .value("潮位", hitLevel(hit))
                     )
                     .foregroundStyle(PhonePalette.warn)
-                    .symbolSize(70)
+                    .symbolSize(55)
                 }
             }
-            .chartXScale(domain: dayStart...dayStart.addingTimeInterval(24 * 3600))
+            .chartXScale(domain: dayStart...rangeEnd)
             .chartXAxis {
                 AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
                     AxisGridLine()
@@ -563,16 +632,34 @@ struct TripDetailView: View {
                     AxisValueLabel(format: .dateTime.hour())
                 }
             }
-            .frame(height: 170)
+            .chartYAxis {
+                AxisMarks(position: .leading) { value in
+                    AxisGridLine()
+                        .foregroundStyle(PhonePalette.border.opacity(0.5))
+                    AxisValueLabel {
+                        if let level = value.as(Int.self) {
+                            Text("\(level) cm")
+                                .font(.system(size: 10))
+                                .foregroundStyle(PhonePalette.textSub)
+                        }
+                    }
+                }
+            }
+            .frame(height: 190)
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
             .listRowBackground(PhonePalette.surface)
             .listRowSeparator(.hidden)
 
-            ForEach(day.events, id: \.time) { event in
+            ForEach(allEvents, id: \.time) { event in
                 HStack {
                     Text(event.kind == .high ? "満潮" : "干潮")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PhonePalette.text)
+                    if event.time >= dayStart.addingTimeInterval(24 * 3600) {
+                        Text("翌日")
+                            .font(.system(size: 11))
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
                     Spacer()
                     Text(Self.timeText(event.time))
                         .font(.system(size: 13))
@@ -586,8 +673,8 @@ struct TripDetailView: View {
                 .phoneListRow()
             }
 
-            if let tideName = day.tideName {
-                Text("潮まわり: \(tideName) ・ ● ヒット時刻")
+            if let tideNameText = Self.tideNameText(day: day, nextDay: nextDay) {
+                Text("潮まわり: \(tideNameText) ・ ● ヒット時刻")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
@@ -597,6 +684,15 @@ struct TripDetailView: View {
                 .foregroundStyle(PhonePalette.textSub)
                 .phoneListRow()
         }
+    }
+
+    /// 潮まわり表示（両日分。翌日分が異なるときだけ併記する）。
+    private static func tideNameText(day: TideDay, nextDay: TideDay?) -> String? {
+        guard let name = day.tideName else { return nextDay?.tideName }
+        if let nextName = nextDay?.tideName, nextName != name {
+            return "\(name)（翌日: \(nextName)）"
+        }
+        return name
     }
 
     /// 観測局の決定（スナップショット→GPS最寄り→前回使用の順。§4.2）と
@@ -627,6 +723,13 @@ struct TripDetailView: View {
         // 「前回使用の観測局」は取得に成功した地点だけを残す（レビュー 小）。
         UserDefaults.standard.set(stationID, forKey: TideService.lastStationDefaultsKey)
         tideDay = day
+        // 日跨ぎ釣行のヒットもグラフに出すため、開始日の翌日分も取得する。
+        // 取得できなければ開始日だけで表示する（スナップショットの後追い
+        // 保存は従来どおり開始日分のみ）。
+        let startDayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
+        tideNextDay = await TideService.tideDay(
+            stationID: stationID,
+            on: startDayStart.addingTimeInterval(24 * 3600))
         // スナップショットが無い場合に加え、地点未設定・潮位レベルなしの
         // 旧形式の場合も後追いで埋める（§4.3。レビュー 小）。
         if trip.tideSnapshot?.stationID == nil || trip.tideSnapshot?.highTide1LevelCm == nil {
