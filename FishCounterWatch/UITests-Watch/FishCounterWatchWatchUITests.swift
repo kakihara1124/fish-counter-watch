@@ -84,6 +84,15 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             app.buttons["night-mode-toggle"].label.contains("固定中"),
             "夜間切替ボタンをタップしても状態が変わりませんでした"
         )
+        // 上書きは端末に残り、同じシミュレータで続く後続テストの撮影が
+        // 夜間パレットに染まってしまうため、サイクルを最後まで回して
+        // 「設定どおり」に戻しておく。
+        nightToggle.tap()
+        nightToggle.tap()
+        XCTAssertTrue(
+            app.buttons["night-mode-toggle"].label.contains("設定どおり"),
+            "夜間切替を「設定どおり」に戻せませんでした"
+        )
     }
 
     func test02W2CounterScreenshot() {
@@ -183,6 +192,14 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             app.staticTexts["釣果サマリー"].waitForExistence(timeout: 10),
             "サマリーの見出しが表示されませんでした"
         )
+        // 内訳（サワラ5匹・アジ3匹）が行として出ていること。
+        XCTAssertTrue(app.staticTexts["サワラ"].waitForExistence(timeout: 10), "サマリーにサワラの行がありません")
+        XCTAssertTrue(app.staticTexts["5匹"].exists, "サマリーにサワラの匹数がありません")
+        XCTAssertTrue(app.staticTexts["アジ"].exists, "サマリーにアジの行がありません")
+        XCTAssertTrue(app.staticTexts["3匹"].exists, "サマリーにアジの匹数がありません")
+        // 画面遷移のアニメーションが落ち着いてから撮る（遷移直後の撮影では
+        // 内容が下にずれて内訳が写らないため）。
+        Thread.sleep(forTimeInterval: 2)
         takeScreenshot(app, name: "watch-10-w4-summary")
         done.tap()
         XCTAssertTrue(
