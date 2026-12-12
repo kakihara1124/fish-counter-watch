@@ -184,4 +184,22 @@ final class FishCounterWatchUITests: XCTestCase {
         takeScreenshot(app, name: "ios-15-plan-manage-result")
         XCTAssertTrue(manageResponded, "管理シートも、開けない旨のメッセージも表示されませんでした")
     }
+
+    /// ホーム画面でのアプリアイコンの見え方を確認する
+    /// （夜の海版アイコンへの差し替え確認用）。
+    /// SpringBoard に戻り、アイコンが見えるページまで送ってから撮影する。
+    func test09AppIconHomeScreen() {
+        _ = launchSeeded()
+        XCUIDevice.shared.press(.home)
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        let icon = springboard.icons["Fish Counter Watch"]
+        for _ in 0..<3 where !icon.exists {
+            springboard.swipeLeft()
+        }
+        XCTAssertTrue(icon.waitForExistence(timeout: 10), "ホーム画面にアプリアイコンが見つかりません")
+        let attachment = XCTAttachment(screenshot: springboard.screenshot())
+        attachment.name = "ios-16-home-screen-icon"
+        attachment.lifetime = .keepAlways
+        add(attachment)
+    }
 }
