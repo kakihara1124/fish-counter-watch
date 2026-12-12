@@ -31,7 +31,7 @@ struct W1StartView: View {
     @State private var contentHeight: CGFloat = 0
 
     private struct ContentHeightKey: PreferenceKey {
-        static var defaultValue: CGFloat = 0
+        static let defaultValue: CGFloat = 0
         static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
             value = nextValue()
         }
