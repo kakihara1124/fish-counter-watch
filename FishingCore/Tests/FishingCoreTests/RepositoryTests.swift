@@ -434,6 +434,28 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(found.longitude, 139.0)
     }
 
+    /// 同名の有効な場所が複数ある場合（項目28以前は同名でも常時新規作成
+    /// していたため実機に存在し得る）、再利用先は `createdAt` 最古のものに
+    /// 決定的に固定され、3件目は作られない（レビュー中-1）。
+    func testFindOrCreatePlaceReusesOldestAmongSameNameDuplicates() throws {
+        // 作成順と createdAt の順序を意図的にずらし、ソートなしフェッチの
+        // 返却順に依存しないことを固定する。
+        let newer = try repository.createPlace(name: "東京湾")
+        newer.createdAt = Date(timeIntervalSince1970: 2_000)
+        let older = try repository.createPlace(name: "東京湾")
+        older.createdAt = Date(timeIntervalSince1970: 1_000)
+        try context.save()
+
+        let found = try repository.findOrCreatePlace(name: "東京湾")
+        XCTAssertEqual(found.id, older.id)
+        // 3件目は作られず、有効な同名の場所は元の2件のまま。
+        XCTAssertEqual(try repository.places().count, 2)
+        XCTAssertEqual(
+            Set(try repository.places().map(\.id)),
+            Set([newer.id, older.id])
+        )
+    }
+
     func testFindOrCreatePlaceCreatesNewForNewName() throws {
         let created = try repository.findOrCreatePlace(name: "相模湾", latitude: 35.2, longitude: 139.3)
         XCTAssertEqual(created.name, "相模湾")

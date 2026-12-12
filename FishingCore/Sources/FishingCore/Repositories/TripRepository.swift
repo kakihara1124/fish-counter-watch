@@ -968,11 +968,17 @@ public final class TripRepository {
         return try context.fetch(descriptor).first
     }
 
-    /// 同名の有効な場所を探す（名前の一意性チェックの共通実装。
-    /// `speciesWithName` / `fieldWithName` と同じ）。
-    private func placeWithName(_ name: String, excludingID: UUID? = nil) throws -> Place? {
-        try context.fetch(FetchDescriptor<Place>()).first {
-            !$0.isLogicallyDeleted && $0.id != excludingID && $0.name == name
+    /// 同名の有効な場所を探す（名前の一意性チェックの共通実装）。
+    /// 項目28以前のフローは同名でも常時新規作成していたため、実機には
+    /// 同名の有効な場所が複数存在し得る。その場合の再利用先を決定的にする
+    /// ため、`places()` と同じく `createdAt` 昇順で最も古いものを返す
+    /// （レビュー中-1）。
+    private func placeWithName(_ name: String) throws -> Place? {
+        let descriptor = FetchDescriptor<Place>(
+            sortBy: [SortDescriptor(\.createdAt, order: .forward)]
+        )
+        return try context.fetch(descriptor).first {
+            !$0.isLogicallyDeleted && $0.name == name
         }
     }
 

@@ -270,6 +270,12 @@ struct TripDetailView: View {
                 TextField("場所名（例: 東京湾・タイ船）", text: $placeNameText)
                 Button("設定") {
                     model.createPlaceAndAssign(tripID: trip.id, name: placeNameText)
+                    // 設定後は入力欄を割り当てられた場所の正式名（トリム済み）に
+                    // 再同期し、前後空白付き入力が欄に残らないようにする（レビュー小-2）。
+                    if let updatedTrip = model.trip(id: trip.id),
+                       let assignedName = model.placeName(for: updatedTrip) {
+                        placeNameText = assignedName
+                    }
                 }
                 .disabled(placeNameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                 .foregroundStyle(PhonePalette.accent)
