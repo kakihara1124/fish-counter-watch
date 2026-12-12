@@ -153,14 +153,18 @@ public final class SyncStateStore {
     }
 
     /// 世代を記録する。既存より古い世代では進めない（世代は単調に前進する）。
+    /// 前進可否は `loadDeletionEpoch()` と同じく全行の max で判定する
+    /// （小-再1: 複数行ある場合に順序不定の先頭行だけで判定すると、
+    /// 世代が後退しうるため）。
     public func saveDeletionEpoch(_ deletedAt: Date) throws {
         let rows = try context.fetch(FetchDescriptor<SyncDeletionEpochRecord>())
-        if let existing = rows.first {
-            guard existing.deletedAt < deletedAt else { return }
-            existing.deletedAt = deletedAt
-            existing.updatedAt = Date()
-            // 万一複数行あっても1行に畳む。
-            for extra in rows.dropFirst() {
+        if let currentMax = rows.map(\.deletedAt).max() {
+            guard currentMax < deletedAt else { return }
+            // 最大値を持つ行を残して前進させ、残りは畳む（1行に保つ）。
+            let keeper = rows.first { $0.deletedAt == currentMax } ?? rows[0]
+            keeper.deletedAt = deletedAt
+            keeper.updatedAt = Date()
+            for extra in rows where extra !== keeper {
                 context.delete(extra)
             }
         } else {
