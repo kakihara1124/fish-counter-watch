@@ -348,6 +348,29 @@ def main():
             for ver in vers:
                 print(f"      version id={ver['id']} "
                       f"attrs={json.dumps(ver.get('attributes', {}), ensure_ascii=False)}")
+            # reviewNote is genuinely missing metadata (null) and a real
+            # subscription-level attribute: set a proper reviewer note.
+            # This is metadata completion, not a review submission.
+            if sa.get("state") == "MISSING_METADATA" and sa.get("reviewNote") is None:
+                note = ("Auto-renewable subscription for Fish Counter Watch. "
+                        "Standard (JPY 500/year) unlocks unlimited species/history, "
+                        "keep-limit alerts and night mode. Pro (JPY 1,500/year) adds "
+                        "the full analytics set, tide/moon data, size records and CSV export. "
+                        "The first month of Pro access is an in-app unlock based on first "
+                        "launch, NOT a StoreKit trial; no charge occurs during that month.")
+                body = {"data": {"type": "subscriptions", "id": s["id"],
+                                 "attributes": {"reviewNote": note}}}
+                st_p, resp_p = c.request("PATCH", f"/v1/subscriptions/{s['id']}", body=body)
+                print(f"    reviewNote PATCH: HTTP {st_p}")
+                if st_p == 200 and resp_p.get("data"):
+                    print(f"    state right after reviewNote PATCH: "
+                          f"{resp_p['data']['attributes'].get('state')}")
+                    time.sleep(10)
+                    st_g, fresh = c.request("GET", f"/v1/subscriptions/{s['id']}")
+                    if st_g == 200 and fresh.get("data"):
+                        print(f"    state after 10s: {fresh['data']['attributes'].get('state')}")
+                else:
+                    report_errors("reviewNote PATCH subscription", st_p, resp_p)
             # State recompute nudge: subscription state is known to be
             # recomputed on a subscription-level edit, not eagerly after
             # related resources (prices/availability/screenshot) are added.
