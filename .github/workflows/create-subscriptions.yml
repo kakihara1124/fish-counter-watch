@@ -1,0 +1,54 @@
+name: Create Subscriptions (ASC)
+
+# 手動実行専用。App Store Connect API でサブスクリプショングループ/商品を冪等に作成する。
+# mode=check は GET のみ（読み取り専用）。mode=create は不足分だけを作成する。
+# JWT 生成方式は check-build.yml と同一。JWT と秘密鍵の値はログに出力しない。
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "check = 現状確認 (read-only) / create = 不足分を作成"
+        required: true
+        default: check
+        type: choice
+        options:
+          - check
+          - create
+
+jobs:
+  subscriptions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Run subscription script (${{ inputs.mode }})
+        run: python3 scripts/asc_subscriptions.py --mode "${{ inputs.mode }}"
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
