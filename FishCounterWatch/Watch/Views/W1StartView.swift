@@ -10,20 +10,32 @@ import SwiftUI
 /// レイアウト: 内容が画面に収まるときは中央集約、収まらないとき（小さい
 /// Watch でフィールドボタン＋上限行が揃う最悪条件）はスクロールで全要素に
 /// 届くよう、ScrollView 内の VStack に表示領域分の minHeight を効かせる。
+///
+/// 夜間切替ボタンは「本命魚種」の見出し行の右端に置く。当初は ZStack で
+/// 右上に重ねていたが、内容が縦に伸びる条件では魚種ボタンと重なって
+/// 押せなくなる実機不具合が出たため（2026-12-12 実機フィードバック
+/// 項目16）、レイアウトの中に席を持たせて重なり自体を無くした。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
 
     var body: some View {
         let palette = session.palette
-        ZStack(alignment: .topTrailing) {
         GeometryReader { proxy in
         ScrollView {
         VStack(spacing: 12) {
             // 本命魚種（ボタン1個。タップで全魚種リスト W1B を開く）
             VStack(alignment: .leading, spacing: 6) {
-                Text("本命魚種")
-                    .font(.system(size: 12))
-                    .foregroundStyle(palette.textSub)
+                HStack(alignment: .center, spacing: 8) {
+                    Text("本命魚種")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.textSub)
+                    Spacer(minLength: 0)
+                    // 夜間モードのその場切替（2026-12-11 実機フィードバック項目1）。
+                    // 見出し行の右端に置き、他の要素とは決して重ならない。
+                    if session.canUseNightMode {
+                        nightToggleButton(palette: palette)
+                    }
+                }
                 Button {
                     session.goToStartSpecies()
                 } label: {
@@ -47,6 +59,7 @@ struct W1StartView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+                .accessibilityIdentifier("start-species-button")
             }
 
             // フィールド（ボタン1個。タップでフィールドリスト W1C を開く。
@@ -154,43 +167,46 @@ struct W1StartView: View {
         .frame(minHeight: proxy.size.height, alignment: .center)
         }
         }
-
-        // 夜間モードのその場切替（2026-12-11 実機フィードバック項目1）。
-        // 右上に置き、赤背景（夜間）⇔通常背景を Watch 側だけで切り替える。
-        // アイコンは「押すと移る先」ではなく「いまの状態」を出す:
-        // 夜間=月（赤）／通常=太陽（緑）で状態表示する。タップのたびに
-        // 「設定に従う → 逆向きに固定 → 設定の向きに固定 → 設定に従う」と
-        // 循環する（上書きの解除もタップでたどり着ける）。
-        // 長押しは使わない: onLongPressGesture を置くと、同じ画面の
-        // 本命ボタン等のタップ認識が長押しの失敗待ちになり、短タップで
-        // 反応しなくなる実機不具合が出たため（2026-12-12 実機報告）。
-        // 夜間モードが使えないプランではボタン自体を出さない（レビュー 中）。
-        if session.canUseNightMode {
-            Button {
-                session.cycleNightMode()
-            } label: {
-                Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
-                    .font(.system(size: 13, weight: .bold))
-                    .foregroundStyle(session.isNight ? palette.accent : palette.actionBright)
-                    .frame(width: 30, height: 30)
-                    .background(palette.surface, in: Circle())
-            }
-            .buttonStyle(.plain)
-            .padding(.top, 2)
-            .padding(.trailing, 10)
-            .accessibilityLabel(
-                session.hasNightOverride
-                    ? (session.isNight ? "夜間モードで固定中。タップで切替" : "通常モードで固定中。タップで切替")
-                    : (session.isNight ? "夜間モード（設定どおり）。タップで切替" : "通常モード（設定どおり）。タップで切替")
-            )
-            .accessibilityIdentifier("night-mode-toggle")
-        }
-        }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
         .sheet(isPresented: $session.showLocationExplanation) {
             LocationExplanationView(session: session)
         }
+    }
+
+    /// 夜間モードのその場切替ボタン（本命魚種の見出し行の右端）。
+    ///
+    /// 赤背景（夜間）⇔通常背景を Watch 側だけで切り替える。アイコンは
+    /// 「押すと移る先」ではなく「いまの状態」を出す: 夜間=月／通常=太陽で
+    /// 状態表示する。タップのたびに「設定に従う → 逆向きに固定 → 設定の
+    /// 向きに固定 → 設定に従う」と循環する（上書きの解除もタップで
+    /// たどり着ける）。
+    /// 長押しは使わない: onLongPressGesture を置くと、同じ画面の
+    /// 本命ボタン等のタップ認識が長押しの失敗待ちになり、短タップで
+    /// 反応しなくなる実機不具合が出たため（2026-12-12 実機報告）。
+    /// ヒット領域は円全体（36pt 四方）。以前は ZStack で右上に重ねて
+    /// いたため、内容が縦に伸びると魚種ボタンに重なり押せなくなった
+    /// （同日 実機フィードバック項目16）。レイアウト内に置くことで
+    /// 重なりを構造的に無くした。
+    /// 夜間モードが使えないプランではボタン自体を出さない（レビュー 中）。
+    private func nightToggleButton(palette: WatchPalette) -> some View {
+        Button {
+            session.cycleNightMode()
+        } label: {
+            Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
+                .font(.system(size: 14, weight: .bold))
+                .foregroundStyle(session.isNight ? palette.accent : palette.actionBright)
+                .frame(width: 36, height: 36)
+                .background(palette.surface, in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(
+            session.hasNightOverride
+                ? (session.isNight ? "夜間モードで固定中。タップで切替" : "通常モードで固定中。タップで切替")
+                : (session.isNight ? "夜間モード（設定どおり）。タップで切替" : "通常モード（設定どおり）。タップで切替")
+        )
+        .accessibilityIdentifier("night-mode-toggle")
     }
 
     private func stepperButton(

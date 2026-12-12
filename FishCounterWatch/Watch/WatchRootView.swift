@@ -54,6 +54,8 @@ struct WatchRootView: View {
             SpeciesListView(session: session, mode: .switching)
         case .finish:
             W4FinishView(session: session)
+        case .finishSummary:
+            W4SummaryView(session: session)
         }
     }
 }

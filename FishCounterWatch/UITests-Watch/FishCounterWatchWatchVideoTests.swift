@@ -102,7 +102,7 @@ final class FishCounterWatchWatchVideoTests: XCTestCase {
             }
         }
 
-        // W4（終了確認）を見せてから確定し、W1 に戻る。
+        // W4（終了確認）を見せてから確定し、サマリー（W4B）を見せて W1 に戻る。
         app.buttons["終了"].tap()
         let confirm = app.buttons["確定して終了"]
         if !confirm.waitForExistence(timeout: 4) {
@@ -111,6 +111,11 @@ final class FishCounterWatchWatchVideoTests: XCTestCase {
         guard confirm.waitForExistence(timeout: 15) else { return }
         pause(3)
         confirm.tap()
+        let done = app.buttons["完了"]
+        if done.waitForExistence(timeout: 10) {
+            pause(3)
+            done.tap()
+        }
         _ = app.buttons["釣行スタート"].waitForExistence(timeout: 15)
         pause(3)
     }

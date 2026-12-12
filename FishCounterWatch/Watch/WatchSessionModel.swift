@@ -23,6 +23,7 @@ final class WatchSessionModel {
         case counter        // W2 カウンター
         case switchSpecies  // W3 魚種切替（全魚種リスト＋現在数）
         case finish         // W4 終了確認
+        case finishSummary  // W4B 終了直後のサマリー
     }
 
     private let appModel: AppModel
@@ -33,6 +34,10 @@ final class WatchSessionModel {
     // MARK: - 表示状態
 
     private(set) var screen: Screen = .start
+    /// 終了確定直後に見せるサマリーの控え（確定時点の合計と魚種別内訳）。
+    /// 確定で進行中データはクリアされるため、表示用に値だけを保持する
+    /// （2026-12-12 実機フィードバック項目17）。
+    private(set) var finishSummary: (total: Int, rows: [(speciesID: UUID, name: String, count: Int)])?
     /// 選択候補に出せる魚種（論理削除済みを除く）。
     private(set) var candidates: [Species] = []
     /// 選択候補に出せるフィールド（論理削除済みを除く、sortOrder 昇順）。
@@ -776,8 +781,12 @@ final class WatchSessionModel {
 
     /// 終了を確定する。振動はさせない。
     /// 次回の W1 の本命は、今回最後に使った魚種を引き継ぐ（前回記憶の原則）。
+    /// 確定直後はサマリー（W4B）を出し、「完了」で W1 に戻る
+    /// （2026-12-12 実機フィードバック項目17）。
     func confirmFinish() {
         guard let trip else { return }
+        // サマリー表示用に、状態をクリアする前の合計と内訳を控える。
+        let summary = (total: totalCount, rows: breakdown)
         _ = try? repository.finishTrip(tripID: trip.id)
         clearTripPlan(for: trip.id)
         if let speciesID = currentSpeciesID {
@@ -793,9 +802,16 @@ final class WatchSessionModel {
         resolveSelectedField()
         // 次回の W1 は、前回の釣行だけの編集を持ち越さず配信設定の初期値で開く。
         applyStartDefaults(force: true)
-        screen = .start
+        finishSummary = summary
+        screen = .finishSummary
         // 終了後はコンプリケーションが「直近の釣行」表示へ切り替わる。
         ComplicationSnapshotWriter.refresh(repository: repository)
+    }
+
+    /// サマリー（W4B）を閉じて W1 へ戻る。
+    func closeFinishSummary() {
+        finishSummary = nil
+        screen = .start
     }
 
     // MARK: - 内部
