@@ -1,0 +1,122 @@
+name: Upload Subscription Review Screenshot (ASC)
+
+# 手動実行専用。現行ビルドのプラン画面（設定タブ）をシミュレータで撮影し、
+# サブスクリプション2商品の審査用スクリーンショットとして ASC API で
+# アップロードする。審査提出は行わない。
+on:
+  workflow_dispatch:
+
+jobs:
+  review-screenshot:
+    runs-on: macos-15
+    timeout-minutes: 60
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Select newest Xcode
+        run: |
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+
+      - name: Resolve iPhone simulator
+        id: sims
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, sys
+
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def version_of(runtime_key):
+              nums = re.findall(r"\d+", runtime_key)
+              return tuple(int(n) for n in nums[-2:]) if len(nums) >= 2 else (0,)
+
+          candidates = []
+          for runtime, devices in data["devices"].items():
+              if "iOS" not in runtime:
+                  continue
+              for d in devices:
+                  if d["name"].startswith("iPhone"):
+                      candidates.append((version_of(runtime), d["name"], d["udid"]))
+          candidates.sort(reverse=True)
+          if not candidates:
+              sys.exit("iPhone シミュレータが見つかりません")
+          chosen = candidates[0]
+          print(f"iPhone: {chosen[1]} ({chosen[2]})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"iphone_udid={chosen[2]}\n")
+          PYEOF
+
+      - name: Run plan-section UI test
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatch \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone_udid }}" \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test08SettingsPlanButtons \
+            -resultBundlePath "$PWD/build/iOS.xcresult"
+
+      - name: Export plan screenshot
+        run: |
+          mkdir -p shots
+          xcrun xcresulttool export attachments --path build/iOS.xcresult --output-path build/export-iOS
+          python3 - <<'PYEOF'
+          import json, os, shutil, sys
+
+          manifest_path = "build/export-iOS/manifest.json"
+          with open(manifest_path) as f:
+              manifest = json.load(f)
+          found = None
+          for entry in manifest:
+              for attachment in entry.get("attachments", []):
+                  suggested = attachment.get("suggestedHumanReadableName", "")
+                  if suggested.startswith("ios-13-plan-section"):
+                      src = os.path.join("build/export-iOS", attachment["exportedFileName"])
+                      shutil.copyfile(src, "shots/plan-section.png")
+                      found = src
+                      print(f"{src} -> shots/plan-section.png")
+          if not found:
+              sys.exit("ios-13-plan-section のスクリーンショットが見つかりません")
+          PYEOF
+          ls -la shots/
+          file shots/plan-section.png
+
+      - name: Upload screenshots artifact (evidence)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: plan-section-screenshot
+          path: shots/
+          if-no-files-found: warn
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Upload review screenshot to both subscriptions
+        run: python3 scripts/asc_review_screenshot.py shots/plan-section.png
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
