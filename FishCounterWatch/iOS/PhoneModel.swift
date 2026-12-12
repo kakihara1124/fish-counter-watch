@@ -109,6 +109,14 @@ final class PhoneModel {
         let repo = repository
         let allTrips = (try? repo.allTrips()) ?? []
         trips = allTrips
+        // 夜間モード「自動」の日没連動用: 同期で届いた直近の釣行開始座標を
+        // 「最後に判明している座標」として保持する（Watch 側は開始フローで記録）。
+        if let latest = allTrips.first(where: { $0.latitude != nil && $0.longitude != nil }),
+           let latitude = latest.latitude, let longitude = latest.longitude {
+            NightMode.recordLastKnownCoordinate(
+                GeoCoordinate(latitude: latitude, longitude: longitude)
+            )
+        }
 
         var hitsMap: [UUID: [Hit]] = [:]
         var currentMap: [UUID: UUID] = [:]
