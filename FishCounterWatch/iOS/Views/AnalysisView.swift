@@ -1,19 +1,21 @@
 import SwiftUI
 import FishingCore
 
-/// 分析タブ（フェーズA：基本集計のみ）。
+/// 分析タブ。
 ///
 /// KPI（釣行数／総匹数／1回平均／自己ベスト）、魚種別（累計・構成比）、
-/// 月別推移、時間帯別。集計は FishingCore の `TripAnalytics`（純関数）が担い、
-/// ここは表示に徹する。
+/// 月別推移、時間帯別に加え、フェーズB-2 の高度分析（潮まわり別、
+/// 転流点まわりの分布、潮×時間帯クロス集計、場所別、日別、
+/// 同じ条件の釣行、サイズ記録）。集計は FishingCore の
+/// `TripAnalytics` / `TideAnalytics`（純関数）が担い、ここは表示に徹する。
 ///
 /// 原則: 予測・断定・おすすめは出さない。事実と分布だけを並べる。
-/// 数字には単位（匹・回）を付け、見出しに母数注記（n= 等）は付けない
-/// （2026-12-12 ユーザー指示）。釣行3回未満の分布表示は
+/// 数字には単位（匹・回・cm 等）を付け、見出しに母数注記（n= 等）は
+/// 付けない（2026-12-12 ユーザー指示）。釣行3回未満の分布表示は
 /// 「データが貯まると表示されます」にする。
-/// 潮まわり別・クロス集計などの条件分析はフェーズB。
 struct AnalysisView: View {
     @Environment(PhoneModel.self) private var model
+    @AppStorage(PhoneSettingsKey.sizeUnit) private var sizeUnit: SizeUnit = .centimeter
 
     var body: some View {
         List {
@@ -24,6 +26,14 @@ struct AnalysisView: View {
                 speciesSection
                 monthlySection
                 hourlySection
+                tideNameSection
+                turningPointSection
+                tidePhaseSection
+                placeSection
+                dailySection
+                similarSection
+                sizeBestSection
+                tideAttributionSection
             } else {
                 Section {
                     Text("データが貯まると表示されます（現在 釣行 \(summary.tripCount) 回）")
@@ -55,6 +65,12 @@ struct AnalysisView: View {
         TripAnalytics.summary(trips: finishedTrips, hits: allHits)
     }
 
+    /// フィールド種別が管理釣り場（pond）のフィールド ID 集合。
+    /// 潮分析の除外判定は Domain 側がこの集合で行う（種別解決は表示側の責務）。
+    private var pondFieldIDs: Set<UUID> {
+        Set(model.fields.filter { $0.kind == .pond }.map(\.id))
+    }
+
     // MARK: - プランでロックされた内訳（プロのみ）
 
     /// フリー／スタンダードでは内訳（魚種別・月別・時間帯別）を出さず、
@@ -62,7 +78,7 @@ struct AnalysisView: View {
     /// KPI（総数系）はフリーでも見られるため、上に残している。
     private var lockedSection: some View {
         Section {
-            ForEach(["魚種別の集計", "月別推移", "時間帯別の分布"], id: \.self) { title in
+            ForEach(["魚種別の集計", "月別推移", "時間帯別の分布", "潮まわり別の集計", "場所別の集計"], id: \.self) { title in
                 HStack(spacing: 8) {
                     Image(systemName: "lock.fill")
                         .font(.system(size: 12))
@@ -204,6 +220,269 @@ struct AnalysisView: View {
             }
         } header: {
             Text("時間帯別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 潮まわり別（フェーズB-2）
+
+    private var tideNameSection: some View {
+        let breakdown = TideAnalytics.tideNameBreakdown(
+            trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
+        let maxCount = breakdown.map(\.totalCount).max() ?? 0
+        return Section {
+            if breakdown.isEmpty {
+                Text("潮データのある釣行が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(breakdown, id: \.tideName) { row in
+                    FlatBarRow(
+                        label: row.tideName,
+                        value: row.totalCount,
+                        maxValue: maxCount,
+                        trailing: "\(row.tripCount)回",
+                        valueText: "\(row.totalCount)匹"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("潮まわり別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 転流点まわり（フェーズB-2）
+
+    private var turningPointSection: some View {
+        let distribution = TideAnalytics.turningPointDistribution(
+            trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
+        let hasData = distribution.contains { $0.count > 0 }
+        let maxCount = distribution.map(\.count).max() ?? 0
+        return Section {
+            if !hasData {
+                Text("潮データのある釣行が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach([TideEventKind.high, TideEventKind.low], id: \.self) { kind in
+                    let buckets = distribution.filter { $0.eventKind == kind && $0.count > 0 }
+                    if !buckets.isEmpty {
+                        Text(kind == .high ? "満潮まわり" : "干潮まわり")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(PhonePalette.text)
+                            .phoneListRow()
+                        ForEach(buckets, id: \.offsetHour) { bucket in
+                            FlatBarRow(
+                                label: Self.turningPointLabel(bucket.offsetHour),
+                                value: bucket.count,
+                                maxValue: maxCount,
+                                valueText: "\(bucket.count)匹"
+                            )
+                            .phoneListRow()
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("転流点まわり").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    /// 転流点からの中心オフセットの表示ラベル（バケットは中心±30分の1時間幅）。
+    private static func turningPointLabel(_ offsetHour: Int) -> String {
+        switch offsetHour {
+        case 0: return "前後30分"
+        case let hour where hour < 0: return "\(-hour)時間前"
+        default: return "\(offsetHour)時間後"
+        }
+    }
+
+    // MARK: - 潮の動きと時間帯（フェーズB-2）
+
+    private var tidePhaseSection: some View {
+        let matrix = TideAnalytics.tidePhaseHourlyMatrix(
+            trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
+        // 表示するのは判定できた「上げ」「下げ」だけ（判定不能は潮の状態ではない）。
+        let phases: [(phase: TideAnalytics.TidePhase, label: String)] = [
+            (.rising, "上げ（干潮→満潮）"), (.falling, "下げ（満潮→干潮）"),
+        ]
+        let rows: [(label: String, hours: [(hour: Int, count: Int)], max: Int)] = phases.compactMap { item in
+            guard let entry = matrix.first(where: { $0.phase == item.phase }) else { return nil }
+            let hours = entry.hourlyCounts.enumerated()
+                .filter { $0.element > 0 }
+                .map { (hour: $0.offset, count: $0.element) }
+            return (label: item.label, hours: hours, max: hours.map(\.count).max() ?? 0)
+        }
+        let hasData = rows.contains { !$0.hours.isEmpty }
+        return Section {
+            if !hasData {
+                Text("潮データのある釣行が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(rows.enumerated()), id: \.offset) { _, row in
+                    if !row.hours.isEmpty {
+                        Text(row.label)
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(PhonePalette.text)
+                            .phoneListRow()
+                        ForEach(row.hours, id: \.hour) { item in
+                            FlatBarRow(
+                                label: "\(item.hour)時",
+                                value: item.count,
+                                maxValue: row.max,
+                                valueText: "\(item.count)匹"
+                            )
+                            .phoneListRow()
+                        }
+                    }
+                }
+            }
+        } header: {
+            Text("潮の動きと時間帯").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 場所別（フェーズB-2）
+
+    private var placeSection: some View {
+        let breakdown = TideAnalytics.placeBreakdown(trips: finishedTrips, hits: allHits)
+        let maxCount = breakdown.map(\.totalCount).max() ?? 0
+        return Section {
+            if breakdown.isEmpty {
+                Text("まだ記録がありません。")
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(breakdown.enumerated()), id: \.offset) { _, row in
+                    FlatBarRow(
+                        label: row.placeID.map { model.placeNames[$0] ?? "場所" } ?? "場所未設定",
+                        value: row.totalCount,
+                        maxValue: maxCount,
+                        trailing: "\(row.tripCount)回",
+                        valueText: "\(row.totalCount)匹"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("場所別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 日別（フェーズB-2）
+
+    private var dailySection: some View {
+        // 実績カレンダーのリスト表現: 直近14日分を新しい順に並べる。
+        let daily = TideAnalytics.dailyCalendar(trips: finishedTrips, hits: allHits)
+            .suffix(14).reversed()
+        let maxCount = daily.map(\.totalCount).max() ?? 0
+        return Section {
+            if daily.isEmpty {
+                Text("まだ記録がありません。")
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(daily.enumerated()), id: \.offset) { _, day in
+                    FlatBarRow(
+                        label: "\(day.month)/\(day.day)",
+                        value: day.totalCount,
+                        maxValue: maxCount,
+                        trailing: "\(day.tripCount)回",
+                        valueText: "\(day.totalCount)匹"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("日別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 同じ条件の釣行（フェーズB-2）
+
+    private var similarSection: some View {
+        let reference = finishedTrips.max(by: { $0.startedAt < $1.startedAt })
+        let facts = reference.map {
+            TideAnalytics.similarTrips(reference: $0, trips: finishedTrips, hits: allHits)
+        } ?? []
+        return Section {
+            if facts.isEmpty {
+                Text("同じ条件の釣行が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(facts.prefix(10).enumerated()), id: \.offset) { _, fact in
+                    HStack(spacing: 8) {
+                        Text(TripDateText.monthDay(fact.startedAt, timeZoneID: fact.timeZoneID))
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.text)
+                        Text(fact.kind.phoneLabel)
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.textSub)
+                        if let tideName = fact.tideName {
+                            Text(tideName)
+                                .font(.system(size: 13))
+                                .foregroundStyle(PhonePalette.textSub)
+                        }
+                        Spacer()
+                        Text("\(fact.totalCount)匹")
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(PhonePalette.text)
+                    }
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("同じ条件の釣行").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - サイズ記録（フェーズB-2）
+
+    private var sizeBestSection: some View {
+        let bests = TideAnalytics.sizeBests(hits: allHits)
+        return Section {
+            if bests.isEmpty {
+                Text("サイズを記録すると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(bests, id: \.speciesID) { best in
+                    HStack(spacing: 8) {
+                        Text(model.name(for: best.speciesID))
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.text)
+                        Spacer()
+                        Text(SizeConversion.formatted(cm: best.sizeCm, unit: sizeUnit))
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(PhonePalette.text)
+                    }
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("サイズ記録").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 潮汐データの出典（フェーズB-2）
+
+    /// 気象庁データの出典表記（§4.1: 分析タブ末尾に置く）。
+    /// 履歴詳細カルテ側の表記とは画面が別なので、ここが分析タブ側の正表記。
+    private var tideAttributionSection: some View {
+        Section {
+            Text("潮汐データ: 気象庁のデータを使用")
+                .font(.system(size: 11))
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
         }
     }
 }
