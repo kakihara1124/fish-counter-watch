@@ -167,17 +167,14 @@ def main():
         print(f"  territory={terr} customerPrice={pp.get('attributes', {}).get('customerPrice')}")
 
     if not prices:
-        if not base_terr.get("id"):
-            body = {"data": {"type": "appPriceSchedules", "id": sched_id,
-                             "relationships": {"baseTerritory": rel("territories", BASE_TERRITORY)}}}
-            st, resp = c.request("PATCH", f"/v1/appPriceSchedules/{sched_id}", body=body)
-            if st == 200:
-                print(f"  baseTerritory set to {BASE_TERRITORY}")
-            else:
-                report_errors("PATCH baseTerritory", st, resp)
-        # free price point for JPN
+        # Prices are created by POSTing a NEW appPriceSchedule with the manual
+        # price inline (appPrices itself is read-only: POST /v2/appPrices ->
+        # 403 'no allowed operations defined', verified 2026-12-12).
+        # The manual price goes on the base territory; Apple equalizes the
+        # rest (visible afterwards as automaticPrices).
+        base_id = base_terr.get("id") or "USA"
         points, ok_st, _ = c.get_all(f"/v1/apps/{app_id}/appPricePoints",
-                                     params={"filter[territory]": BASE_TERRITORY, "limit": 200})
+                                     params={"filter[territory]": base_id, "limit": 200})
         free_point = None
         for pp in points:
             try:
@@ -187,38 +184,41 @@ def main():
             except (TypeError, ValueError):
                 pass
         if free_point is None:
-            report_errors("pricePoints JPN free", ok_st, {"errors": [{"code": "NOT_FOUND",
-                          "title": "no free price point", "detail": f"found {len(points)} points"}]})
+            report_errors("pricePoints base free", ok_st, {"errors": [{"code": "NOT_FOUND",
+                          "title": "no free price point", "detail": f"territory={base_id} found {len(points)} points"}]})
         else:
-            # Probe candidate create paths with an intentionally incomplete
-            # body: a defined path answers with entity errors (409/422),
-            # an undefined path with a PATH/NOT_FOUND error.
-            probe_body = {"data": {"type": "appPrices", "attributes": {},
-                                   "relationships": {
-                                       "appPriceSchedule": rel("appPriceSchedules", sched_id),
-                                       "appPricePoint": rel("appPricePoints", free_point["id"]),
-                                       "territory": rel("territories", BASE_TERRITORY)}}}
-            created = False
-            for path in ("/v1/appPrices", "/v2/appPrices"):
-                st, resp = c.request("POST", path, body=probe_body)
-                if st in (200, 201) and resp.get("data"):
-                    print(f"  CREATED appPrice via {path}: JPN free (customerPrice=0) id={resp['data']['id']}")
-                    created = True
-                    break
-                errs = resp.get("errors") or [{}]
-                codes = ",".join(e.get("code") or "?" for e in errs)
-                print(f"  POST {path}: HTTP {st} codes={codes} detail={errs[0].get('detail')}")
-                if "PATH" not in codes and "NOT_FOUND" not in codes:
-                    # path exists but the body was rejected for another reason
-                    report_errors(f"POST appPrice via {path}", st, resp)
-                    created = True  # do not try further paths; error recorded
-                    break
-            if not created and not failures:
-                report_errors("POST appPrice (all candidate paths)", 404,
-                              {"errors": [{"code": "NOT_FOUND", "title": "no create path",
-                                           "detail": "neither /v1/appPrices nor /v2/appPrices accepted the create"}]})
+            tmp = "${price-1}"
+            body = {"data": {"type": "appPriceSchedules",
+                             "relationships": {
+                                 "app": rel("apps", app_id),
+                                 "baseTerritory": rel("territories", base_id),
+                                 "manualPrices": {"data": [{"type": "appPrices", "id": tmp}]}}},
+                    "included": [{"type": "appPrices", "id": tmp,
+                                  "relationships": {
+                                      "appPricePoint": rel("appPricePoints", free_point["id"]),
+                                      "territory": rel("territories", base_id)}}]}
+            st, resp = c.request("POST", "/v1/appPriceSchedules", body=body)
+            if st in (200, 201) and resp.get("data"):
+                print(f"  CREATED appPriceSchedule id={resp['data']['id']} with {base_id} free price (customerPrice=0)")
+            else:
+                report_errors("POST appPriceSchedule (inline price)", st, resp)
     else:
         print("manual prices exist (skip price creation)")
+
+    # ---- verify current prices after any creation ----
+    st, sched2 = c.request("GET", f"/v1/apps/{app_id}/appPriceSchedule")
+    if st == 200 and sched2.get("data"):
+        sid2 = sched2["data"]["id"]
+        mp, _, mpraw = c.get_all(f"/v1/appPriceSchedules/{sid2}/manualPrices",
+                                 params={"limit": 200, "include": "appPricePoint,territory"})
+        pinc2 = {(i["type"], i["id"]): i for i in mpraw.get("included", [])} if isinstance(mpraw, dict) else {}
+        for pr in mp:
+            rels = pr.get("relationships") or {}
+            pp = pinc2.get(("appPricePoints", ((rels.get("appPricePoint") or {}).get("data") or {}).get("id")), {})
+            terr = ((rels.get("territory") or {}).get("data") or {}).get("id")
+            print(f"VERIFY manualPrice: territory={terr} customerPrice={pp.get('attributes', {}).get('customerPrice')}")
+        ap, _, _ = c.get_all(f"/v1/appPriceSchedules/{sid2}/automaticPrices", params={"limit": 200})
+        print(f"VERIFY automaticPrices (equalized): {len(ap)} territories")
 
     # ---- availability (v2) ----
     st, avail = c.request("GET", f"/v2/apps/{app_id}/appAvailability",
