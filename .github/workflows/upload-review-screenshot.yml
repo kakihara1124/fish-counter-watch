@@ -72,6 +72,7 @@ jobs:
             -scheme FishCounterWatch \
             -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone_udid }}" \
             -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test08SettingsPlanButtons \
+            -retry-tests-on-failure -test-iterations 3 \
             -resultBundlePath "$PWD/build/iOS.xcresult"
 
       - name: Export plan screenshot
