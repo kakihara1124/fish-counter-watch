@@ -241,7 +241,7 @@ struct AnalysisView: View {
                         label: row.tideName,
                         value: row.totalCount,
                         maxValue: maxCount,
-                        trailing: "\(row.tripCount)回",
+                        trailing: "\(row.tripCount)回・平均 \(String(format: "%.1f", row.averagePerTrip))匹／回",
                         valueText: "\(row.totalCount)匹"
                     )
                     .phoneListRow()
@@ -257,10 +257,14 @@ struct AnalysisView: View {
     private var turningPointSection: some View {
         let distribution = TideAnalytics.turningPointDistribution(
             trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
+        // 範囲外（最も近い転流点から3時間を超える）ヒットは分布に出ないため、
+        // 黙って捨てず事実として件数を併記する（中-2）。
+        let outOfRangeCount = TideAnalytics.turningPointOutOfRangeCount(
+            trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
         let hasData = distribution.contains { $0.count > 0 }
         let maxCount = distribution.map(\.count).max() ?? 0
         return Section {
-            if !hasData {
+            if !hasData && outOfRangeCount == 0 {
                 Text("潮データのある釣行が貯まると表示されます")
                     .font(.system(size: 13))
                     .foregroundStyle(PhonePalette.textSub)
@@ -283,6 +287,12 @@ struct AnalysisView: View {
                             .phoneListRow()
                         }
                     }
+                }
+                if outOfRangeCount > 0 {
+                    Text("転流点から3時間を超えるヒット \(outOfRangeCount)匹")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                        .phoneListRow()
                 }
             }
         } header: {
@@ -315,9 +325,13 @@ struct AnalysisView: View {
                 .map { (hour: $0.offset, count: $0.element) }
             return (label: item.label, hours: hours, max: hours.map(\.count).max() ?? 0)
         }
+        // 判定不能（スナップショットなし・範囲外）は上げ／下げに混ぜず、
+        // 黙って捨てずに件数を事実として併記する（中-2）。
+        let unknownCount = matrix.first { $0.phase == .unknown }?
+            .hourlyCounts.reduce(0, +) ?? 0
         let hasData = rows.contains { !$0.hours.isEmpty }
         return Section {
-            if !hasData {
+            if !hasData && unknownCount == 0 {
                 Text("潮データのある釣行が貯まると表示されます")
                     .font(.system(size: 13))
                     .foregroundStyle(PhonePalette.textSub)
@@ -339,6 +353,12 @@ struct AnalysisView: View {
                             .phoneListRow()
                         }
                     }
+                }
+                if unknownCount > 0 {
+                    Text("潮の動きを判定できないヒット \(unknownCount)匹")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                        .phoneListRow()
                 }
             }
         } header: {
@@ -362,7 +382,7 @@ struct AnalysisView: View {
                         label: row.placeID.map { model.placeNames[$0] ?? "場所" } ?? "場所未設定",
                         value: row.totalCount,
                         maxValue: maxCount,
-                        trailing: "\(row.tripCount)回",
+                        trailing: "\(row.tripCount)回・平均 \(String(format: "%.1f", row.averagePerTrip))匹／回",
                         valueText: "\(row.totalCount)匹"
                     )
                     .phoneListRow()
@@ -407,7 +427,8 @@ struct AnalysisView: View {
     private var similarSection: some View {
         let reference = finishedTrips.max(by: { $0.startedAt < $1.startedAt })
         let facts = reference.map {
-            TideAnalytics.similarTrips(reference: $0, trips: finishedTrips, hits: allHits)
+            TideAnalytics.similarTrips(
+                reference: $0, trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
         } ?? []
         return Section {
             if facts.isEmpty {

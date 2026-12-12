@@ -107,10 +107,14 @@ public enum TideAnalytics {
 
     /// 転流点（満潮／干潮）まわりのヒット分布の1バケット。
     ///
-    /// バケットは転流点を中心とする1時間幅: `offsetHour` が k のバケットは
-    /// 「転流点の前後 k 時間を中心とする ±30 分」を表す
-    /// （k=0 は転流点の前後30分以内、k=-1 は転流点の 30〜90 分前）。
-    /// 範囲は -3〜+3 で、それより外側のヒットはどのバケットにも入らない。
+    /// バケットは転流点を中心とする1時間幅の半開区間: `offsetHour` が k の
+    /// バケットは「転流点から k 時間−30分以上、k 時間＋30分未満」
+    /// （下限含む・上限含まない）を表す
+    /// （k=0 は転流点の30分前以上〜30分未満、k=-1 は転流点の 90分前以上〜30分前）。
+    /// そのため転流点ちょうど+30分のヒットは k=0 ではなく k=+1 に入り、
+    /// ちょうど−30分のヒットは k=0 に入る。
+    /// 範囲は -3〜+3 で、それより外側のヒットはどのバケットにも入らない
+    /// （−210分は k=−3 に入るが、+210分は範囲外になる）。
     public struct TurningPointBucket: Equatable {
         /// 満潮まわり／干潮まわり。
         public var eventKind: TideEventKind
@@ -148,10 +152,16 @@ public enum TideAnalytics {
     /// イベントが取れない釣行（スナップショット無し／満干潮時刻なし）の
     /// ヒットは除外する。戻り値は常に 14 件（2種別 × -3〜+3時間、
     /// 満潮→干潮・オフセット昇順）。
+    /// Trip の ID 引き。同一 ID が重複して渡されてもクラッシュしないよう
+    /// 後勝ちで畳む（小-2 対応。他の集計の重複耐性に揃える）。
+    private static func tripLookup(_ trips: [Trip]) -> [UUID: Trip] {
+        Dictionary(trips.map { ($0.id, $0) }, uniquingKeysWith: { _, last in last })
+    }
+
     public static func turningPointDistribution(
         trips: [Trip], hits: [Hit], pondFieldIDs: Set<UUID> = []
     ) -> [TurningPointBucket] {
-        let tripByID = Dictionary(uniqueKeysWithValues: trips.map { ($0.id, $0) })
+        let tripByID = tripLookup(trips)
         var counts: [String: Int] = [:]
         for hit in CatchStats.validHits(hits) {
             guard let trip = tripByID[hit.tripID],
@@ -180,6 +190,33 @@ public enum TideAnalytics {
             }
         }
         return result
+    }
+
+    /// 転流点分布の範囲外ヒット数（中-2 対応）。
+    ///
+    /// 最も近い満干潮イベントはあるが、そのバケットが範囲（-3〜+3）外に
+    /// なった有効ヒットの数。UI が「範囲外として分布に出ない量」を事実として
+    /// 示すために返す。イベント自体が取れない釣行（スナップショット無し／
+    /// 満干潮時刻なし）のヒットは「範囲外」ではなく材料なしのため数えない。
+    /// pond の釣行のヒットも対象外（分布本体と同じ）。
+    public static func turningPointOutOfRangeCount(
+        trips: [Trip], hits: [Hit], pondFieldIDs: Set<UUID> = []
+    ) -> Int {
+        let tripByID = tripLookup(trips)
+        var count = 0
+        for hit in CatchStats.validHits(hits) {
+            guard let trip = tripByID[hit.tripID],
+                  !isPondTrip(trip, pondFieldIDs: pondFieldIDs) else { continue }
+            let events = snapshotEvents(of: trip)
+            guard let nearest = events.min(by: {
+                abs($0.time.timeIntervalSince(hit.caughtAt))
+                    < abs($1.time.timeIntervalSince(hit.caughtAt))
+            }) else { continue }
+            let offsetMinutes = hit.caughtAt.timeIntervalSince(nearest.time) / 60
+            let bucketIndex = Int(((offsetMinutes + 30) / 60).rounded(.down))
+            if !turningPointOffsetRange.contains(bucketIndex) { count += 1 }
+        }
+        return count
     }
 
     // MARK: - 潮×時間帯クロス集計
@@ -239,7 +276,7 @@ public enum TideAnalytics {
     public static func tidePhaseHourlyMatrix(
         trips: [Trip], hits: [Hit], pondFieldIDs: Set<UUID> = []
     ) -> [TidePhaseHours] {
-        let tripByID = Dictionary(uniqueKeysWithValues: trips.map { ($0.id, $0) })
+        let tripByID = tripLookup(trips)
         var matrix: [TidePhase: [Int]] = [
             .rising: [Int](repeating: 0, count: 24),
             .falling: [Int](repeating: 0, count: 24),
@@ -344,14 +381,17 @@ public enum TideAnalytics {
     /// - 基準の釣行に潮まわり名がある場合は、潮まわり名も同じ
     ///   （基準に潮まわり名が無い場合は種別のみで照合する）
     /// 基準の釣行自身は含まない。並びは開始が新しい順。
+    /// pond の釣行は他の潮系集計と同様に除外する（小-7 対応:
+    /// 種別が pond でなくても、フィールド種別が pond の釣行は含めない）。
     public static func similarTrips(
-        reference: Trip, trips: [Trip], hits: [Hit]
+        reference: Trip, trips: [Trip], hits: [Hit], pondFieldIDs: Set<UUID> = []
     ) -> [SimilarTripFact] {
         let counts = countByTrip(trips: trips, hits: hits)
         let referenceTideName = reference.tideSnapshot?.tideName
         return trips
             .filter { trip in
                 guard trip.id != reference.id, trip.kind == reference.kind else { return false }
+                guard !isPondTrip(trip, pondFieldIDs: pondFieldIDs) else { return false }
                 if let referenceTideName, !referenceTideName.isEmpty {
                     return trip.tideSnapshot?.tideName == referenceTideName
                 }
@@ -392,7 +432,9 @@ public enum TideAnalytics {
     }
 
     /// 場所別集計（ドリルダウンの入力）。名前解決は呼び出し側の責務。
-    /// 並びは総匹数の多い順（同数は釣行数の多い順、未設定は同条件で最後）。
+    /// 並びは要件 S7④「場所別1回平均ランキング」に合わせ、1回平均の高い順
+    /// （中-1 対応。同点時は総匹数の多い順→釣行数の多い順→未設定は同条件で
+    /// 最後→placeID 文字列順で決定的にする）。
     public static func placeBreakdown(trips: [Trip], hits: [Hit]) -> [PlaceTotal] {
         let counts = countByTrip(trips: trips, hits: hits)
         var buckets: [UUID?: (trips: Int, total: Int)] = [:]
@@ -411,6 +453,9 @@ public enum TideAnalytics {
                     ? Double($0.value.total) / Double($0.value.trips) : 0
             ) }
             .sorted { lhs, rhs in
+                if lhs.averagePerTrip != rhs.averagePerTrip {
+                    return lhs.averagePerTrip > rhs.averagePerTrip
+                }
                 if lhs.totalCount != rhs.totalCount { return lhs.totalCount > rhs.totalCount }
                 if lhs.tripCount != rhs.tripCount { return lhs.tripCount > rhs.tripCount }
                 // 未設定（nil）は同条件なら最後に置く。

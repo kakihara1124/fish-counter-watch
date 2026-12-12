@@ -223,6 +223,71 @@ final class DeletionEpochTests: XCTestCase {
         XCTAssertFalse(try XCTUnwrap(repository.trip(id: tripDTO.id)).isLogicallyDeleted)
     }
 
+    /// 中-3: 到着順序が逆（削除スナップショットが世代より先に届く）でも、
+    /// 世代の到着時に受信側の突き合わせで Trip が論理削除される。
+    /// 先行した削除スナップショットは世代なし＋ローカルが新しいため
+    /// LWW で stale として破棄されるが、その後の世代到着で救済される。
+    func testMergerReconcilesPreEpochTripWhenEpochArrivesAfterDeletionSnapshot() throws {
+        let context = try makeInMemoryContext()
+        let repository = TripRepository(context: context)
+        // Watch 側に進行中釣行（updatedAt は削除時刻より新しい 3000）
+        let tripDTO = makeTripDTO(
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            updatedAt: Date(timeIntervalSince1970: 3_000),
+            isDeleted: false
+        )
+        _ = try RecordMerger.apply(.trip(tripDTO), in: context)
+        try context.save()
+        XCTAssertEqual(try repository.activeTrip()?.id, tripDTO.id)
+
+        // 1) 削除スナップショットが世代より先に届く → 世代がないため
+        //    強制適用は働かず、LWW で stale として破棄される
+        var deletedDTO = tripDTO
+        deletedDTO.isLogicallyDeleted = true
+        deletedDTO.updatedAt = epoch
+        let staleOutcome = try RecordMerger.apply(.trip(deletedDTO), in: context)
+        try context.save()
+        XCTAssertEqual(staleOutcome, .ignoredStale)
+        XCTAssertEqual(try repository.activeTrip()?.id, tripDTO.id, "この時点ではまだ残る")
+
+        // 2) 世代が届く → 突き合わせで世代以前開始の Trip が論理削除される
+        let epochOutcome = try RecordMerger.apply(
+            .deletionEpoch(DeletionEpochDTO(deletedAt: epoch)), in: context)
+        try context.save()
+        XCTAssertEqual(epochOutcome, .updated)
+        XCTAssertTrue(try XCTUnwrap(repository.trip(id: tripDTO.id)).isLogicallyDeleted)
+        XCTAssertNil(try repository.activeTrip())
+    }
+
+    /// 中-3 の範囲固定: 世代より後に開始された Trip は、世代到着時の
+    /// 突き合わせでも消されない（削除後に正規に始めた釣行の保護）。
+    func testMergerEpochReconciliationKeepsPostEpochTrip() throws {
+        let context = try makeInMemoryContext()
+        let repository = TripRepository(context: context)
+        // 世代（2000）より後に開始された釣行がローカルにある状態で世代が届く
+        let postEpochTrip = makeTripDTO(
+            startedAt: Date(timeIntervalSince1970: 3_000),
+            updatedAt: Date(timeIntervalSince1970: 3_000),
+            isDeleted: false
+        )
+        _ = try RecordMerger.apply(.trip(postEpochTrip), in: context)
+        // 世代以前開始の釣行も混ぜ、そちらだけが落ちることを確認する
+        let preEpochTrip = makeTripDTO(
+            startedAt: Date(timeIntervalSince1970: 1_000),
+            updatedAt: Date(timeIntervalSince1970: 1_000),
+            isDeleted: false
+        )
+        _ = try RecordMerger.apply(.trip(preEpochTrip), in: context)
+        try context.save()
+
+        _ = try RecordMerger.apply(.deletionEpoch(DeletionEpochDTO(deletedAt: epoch)), in: context)
+        try context.save()
+
+        XCTAssertTrue(try XCTUnwrap(repository.trip(id: preEpochTrip.id)).isLogicallyDeleted)
+        XCTAssertFalse(try XCTUnwrap(repository.trip(id: postEpochTrip.id)).isLogicallyDeleted)
+        XCTAssertEqual(try repository.activeTrip()?.id, postEpochTrip.id)
+    }
+
     // MARK: - 世代の永続化
 
     func testDeletionEpochPersistsAcrossStoreInstances() throws {

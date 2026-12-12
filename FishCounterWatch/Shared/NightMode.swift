@@ -60,7 +60,14 @@ enum NightMode {
     }
 
     /// 座標を「最後に判明している座標」として記録する。
+    /// 書き込み側でも読み出し側と同等の範囲検証を行う（小-4 対応）:
+    /// 範囲外・(0, 0) のダミーは記録しない（NaN は範囲比較で弾かれる）。
     static func recordLastKnownCoordinate(_ coordinate: GeoCoordinate) {
+        guard coordinate.latitude >= -90, coordinate.latitude <= 90,
+              coordinate.longitude >= -180, coordinate.longitude <= 180,
+              !(coordinate.latitude == 0 && coordinate.longitude == 0) else {
+            return
+        }
         UserDefaults.standard.set(coordinate.latitude, forKey: lastKnownLatitudeKey)
         UserDefaults.standard.set(coordinate.longitude, forKey: lastKnownLongitudeKey)
     }

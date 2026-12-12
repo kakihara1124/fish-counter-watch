@@ -57,10 +57,28 @@ public enum RecordMerger {
     /// 削除世代の受信: 世代を台帳へ記録する（最大値のみ保持）。
     /// 世代自体は業務レコードではないため、適用結果は常に .updated 扱いとし、
     /// 呼び出し側の「リモート変更が適用された」通知を発火させる。
+    ///
+    /// 受信側の突き合わせ（中-3 対応）: 世代を保存した後、ローカルに残って
+    /// いる「`startedAt <= epoch` かつ論理削除されていない Trip」を走査し、
+    /// 論理削除を適用する。削除スナップショットが世代より先に届いた場合は
+    /// そのスナップショットは LWW で stale として破棄されており、世代の
+    /// 到着後に再適用の契機がないため、ここで世代以前開始の Trip を直接
+    /// 落とさないと Watch ローカルに active なまま残ってしまう。
+    /// 世代より後に開始された釣行（削除後に正規に始めたもの）は対象に
+    /// しない。Hit は親 Trip が削除済みになれば既存の抑止（親削除済み
+    /// チェック）と読み取り除外が効くため、ここでは Trip 側だけを処理する。
     private static func applyDeletionEpoch(
         _ dto: DeletionEpochDTO, in context: ModelContext
     ) throws -> MergeOutcome {
-        try SyncStateStore(context: context).saveDeletionEpoch(dto.deletedAt)
+        let store = SyncStateStore(context: context)
+        try store.saveDeletionEpoch(dto.deletedAt)
+        // 保存後の実効世代（既に新しい世代があればそちら）で突き合わせる。
+        let epoch = (try? store.loadDeletionEpoch()) ?? dto.deletedAt
+        let allTrips = try context.fetch(FetchDescriptor<Trip>())
+        for trip in allTrips where !trip.isLogicallyDeleted && trip.startedAt <= epoch {
+            trip.isLogicallyDeleted = true
+            if trip.updatedAt < epoch { trip.updatedAt = epoch }
+        }
         return .updated
     }
 
