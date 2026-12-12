@@ -84,6 +84,22 @@ final class FishCounterWatchUITests: XCTestCase {
                 .matching(NSPredicate(format: "label == %@", "フィールド")).firstMatch
                 .waitForExistence(timeout: 10),
             "釣行詳細にフィールド行がありません")
+        // 項目28: 場所は登録済み一覧から選ぶ仕組みを撤去し、場所名の
+        // 直接入力に一本化した。「一覧から選ぶ」は無く、場所名の入力欄があること。
+        XCTAssertFalse(app.buttons["一覧から選ぶ"].exists,
+                       "釣行詳細に「一覧から選ぶ」が残っています")
+        XCTAssertFalse(app.buttons["新規入力"].exists,
+                       "釣行詳細に「新規入力」が残っています")
+        // 場所セクションは画面下寄りにあるため、少しスクロールしてから探す。
+        let placeField = app.textFields.matching(
+            NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
+                        "東京湾", "場所名")
+        ).firstMatch
+        for _ in 0..<3 where !placeField.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(placeField.waitForExistence(timeout: 10),
+                      "釣行詳細に場所名の入力欄がありません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 

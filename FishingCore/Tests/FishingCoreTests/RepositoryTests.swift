@@ -421,6 +421,39 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertNil(try repository.trip(id: trip.id)?.placeID)
     }
 
+    // MARK: - 場所の find-or-create（項目28）
+
+    func testFindOrCreatePlaceReusesExistingWithSameName() throws {
+        let existing = try repository.createPlace(name: "東京湾", latitude: 35.0, longitude: 139.0)
+        let found = try repository.findOrCreatePlace(name: "東京湾", latitude: 36.0, longitude: 140.0)
+        XCTAssertEqual(found.id, existing.id)
+        // 重複作成されていないこと（有効な場所は1件だけ）。
+        XCTAssertEqual(try repository.places().count, 1)
+        // 既存の代表点は上書きされない。
+        XCTAssertEqual(found.latitude, 35.0)
+        XCTAssertEqual(found.longitude, 139.0)
+    }
+
+    func testFindOrCreatePlaceCreatesNewForNewName() throws {
+        let created = try repository.findOrCreatePlace(name: "相模湾", latitude: 35.2, longitude: 139.3)
+        XCTAssertEqual(created.name, "相模湾")
+        XCTAssertEqual(created.latitude, 35.2)
+        XCTAssertEqual(created.longitude, 139.3)
+        XCTAssertEqual(try repository.places().map(\.id), [created.id])
+    }
+
+    func testFindOrCreatePlaceDoesNotReuseLogicallyDeleted() throws {
+        let deleted = try repository.createPlace(name: "鹿島灘")
+        deleted.isLogicallyDeleted = true
+        try context.save()
+
+        let created = try repository.findOrCreatePlace(name: "鹿島灘")
+        XCTAssertNotEqual(created.id, deleted.id)
+        XCTAssertFalse(created.isLogicallyDeleted)
+        // 有効な場所としては新規作成された1件だけが見える。
+        XCTAssertEqual(try repository.places().map(\.id), [created.id])
+    }
+
     // MARK: - 同期イベントの発火
 
     func testRepositoryEmitsSyncPayloads() throws {

@@ -904,6 +904,25 @@ public final class TripRepository {
         return place
     }
 
+    /// 場所を名前で find-or-create する（実機フィードバック項目28:
+    /// 場所は一覧から選ばず、名前の直接入力に一本化したための受け口）。
+    ///
+    /// 同名の有効な場所が既にあれば新規作成せず既存を返す（`addSpecies` /
+    /// `addField` と同じ一意性の扱い）。論理削除済みの同名場所は再利用せず
+    /// 新規作成する。既存を返す場合は作成ではないため、同期スナップショットは
+    /// 発火しない（新規作成時は `createPlace` と同じく発火する）。
+    @discardableResult
+    public func findOrCreatePlace(
+        name: String,
+        latitude: Double? = nil,
+        longitude: Double? = nil
+    ) throws -> Place {
+        if let existing = try placeWithName(name) {
+            return existing
+        }
+        return try createPlace(name: name, latitude: latitude, longitude: longitude)
+    }
+
     /// 釣行へ場所を割り当てる（後付け）。`placeID` に nil を渡すと未設定に戻す。
     @discardableResult
     public func assignPlace(placeID: UUID?, toTrip tripID: UUID) throws -> Trip? {
@@ -947,6 +966,14 @@ public final class TripRepository {
     private func fetchPlace(id: UUID) throws -> Place? {
         let descriptor = FetchDescriptor<Place>(predicate: #Predicate { $0.id == id })
         return try context.fetch(descriptor).first
+    }
+
+    /// 同名の有効な場所を探す（名前の一意性チェックの共通実装。
+    /// `speciesWithName` / `fieldWithName` と同じ）。
+    private func placeWithName(_ name: String, excludingID: UUID? = nil) throws -> Place? {
+        try context.fetch(FetchDescriptor<Place>()).first {
+            !$0.isLogicallyDeleted && $0.id != excludingID && $0.name == name
+        }
     }
 
     private func fetchField(id: UUID) throws -> Field? {

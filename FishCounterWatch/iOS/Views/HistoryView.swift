@@ -113,16 +113,9 @@ struct ManualTripFormView: View {
         return calendar.date(byAdding: .hour, value: 12, to: today) ?? Date()
     }()
     @State private var kind: TripKind = .boat
-    @State private var placeChoice: PlaceChoice = .none
-    @State private var newPlaceName = ""
+    @State private var placeName = ""
     @State private var count = 0
     @State private var speciesID: UUID?
-
-    private enum PlaceChoice: Hashable {
-        case none
-        case existing(UUID)
-        case new
-    }
 
     var body: some View {
         NavigationStack {
@@ -144,16 +137,8 @@ struct ManualTripFormView: View {
                     Text("種別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
                 Section {
-                    Picker("場所", selection: $placeChoice) {
-                        Text("未設定").tag(PlaceChoice.none)
-                        ForEach(model.places, id: \.id) { place in
-                            Text(place.name).tag(PlaceChoice.existing(place.id))
-                        }
-                        Text("新規入力").tag(PlaceChoice.new)
-                    }
-                    if placeChoice == .new {
-                        TextField("場所名（例: 東京湾・タイ船）", text: $newPlaceName)
-                    }
+                    // 項目28: 場所は一覧から選ばず、名前の直接入力のみ。
+                    TextField("場所名（例: 東京湾・タイ船）", text: $placeName)
                 } header: {
                     Text("場所").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
@@ -200,25 +185,12 @@ struct ManualTripFormView: View {
     }
 
     private func save() {
-        let placeID: UUID?
-        let newName: String?
-        switch placeChoice {
-        case .none:
-            placeID = nil
-            newName = nil
-        case .existing(let id):
-            placeID = id
-            newName = nil
-        case .new:
-            placeID = nil
-            newName = newPlaceName
-        }
+        let trimmed = placeName.trimmingCharacters(in: .whitespacesAndNewlines)
         model.recordManualTrip(
             kind: kind,
             startedAt: startedAt,
             endedAt: endedAt,
-            placeID: placeID,
-            newPlaceName: newName,
+            newPlaceName: trimmed.isEmpty ? nil : trimmed,
             speciesID: speciesID,
             count: count
         )

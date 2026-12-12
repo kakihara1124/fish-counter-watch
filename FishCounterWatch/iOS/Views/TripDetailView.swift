@@ -6,7 +6,7 @@ import FishingCore
 /// 釣行詳細。履歴の本体であり、事後修正の場所（要件の決定事項）。
 ///
 /// できること: ヒットの追加・削除、魚種の付け替え、サイズ入力（単位設定に従う）、
-/// キープ／リリース切替、場所の後付け（既存選択・新規作成・未設定に戻す）、
+/// キープ／リリース切替、場所の後付け（場所名の直接入力・未設定に戻す）、
 /// メモ編集、釣行の削除（ページ内2段階確認）。
 /// 釣行種別（kind）はフィールドの付け替えに追随する（項目27で種別
 /// セグメントを削除。フィールド側の kind が正）。
@@ -19,8 +19,8 @@ struct TripDetailView: View {
 
     @State private var memoText = ""
     @State private var memoInitialized = false
-    @State private var placeMode: PlaceMode = .current
-    @State private var newPlaceName = ""
+    @State private var placeNameText = ""
+    @State private var placeNameInitialized = false
     @State private var showAddHit = false
     @State private var addHitSpeciesID: UUID?
     @State private var addHitDate = Date()
@@ -47,11 +47,6 @@ struct TripDetailView: View {
     @State private var tideDays: [TideDay] = []
     @State private var tideStationName: String?
     @State private var tideLoadState: TideLoadState = .idle
-
-    private enum PlaceMode: Hashable {
-        case current
-        case new
-    }
 
     private var trip: Trip? { model.trip(id: tripID) }
 
@@ -269,32 +264,24 @@ struct TripDetailView: View {
 
     private func placeSection(_ trip: Trip) -> some View {
         Section {
-            Picker("場所", selection: placeBinding(trip)) {
-                Text("未設定").tag(UUID?.none)
-                ForEach(model.places, id: \.id) { place in
-                    Text(place.name).tag(UUID?.some(place.id))
+            // 項目28: 登録済み一覧から選ぶ仕組みは撤去し、場所名の直接入力に
+            // 一本化した。同名の場所があれば find-or-create で再利用される。
+            HStack {
+                TextField("場所名（例: 東京湾・タイ船）", text: $placeNameText)
+                Button("設定") {
+                    model.createPlaceAndAssign(tripID: trip.id, name: placeNameText)
                 }
+                .disabled(placeNameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .foregroundStyle(PhonePalette.accent)
             }
             .phoneListRow()
 
-            Picker("追加方法", selection: $placeMode) {
-                Text("一覧から選ぶ").tag(PlaceMode.current)
-                Text("新規入力").tag(PlaceMode.new)
-            }
-            .pickerStyle(.segmented)
-            .phoneListRow()
-
-            if placeMode == .new {
-                HStack {
-                    TextField("新しい場所名", text: $newPlaceName)
-                    Button("作成して設定") {
-                        model.createPlaceAndAssign(tripID: trip.id, name: newPlaceName)
-                        newPlaceName = ""
-                        placeMode = .current
-                    }
-                    .disabled(newPlaceName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    .foregroundStyle(PhonePalette.accent)
+            if trip.placeID != nil {
+                Button("未設定に戻す") {
+                    model.assignPlace(tripID: trip.id, placeID: nil)
+                    placeNameText = ""
                 }
+                .foregroundStyle(PhonePalette.textSub)
                 .phoneListRow()
             }
 
@@ -338,13 +325,6 @@ struct TripDetailView: View {
         } header: {
             Text("場所").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
-    }
-
-    private func placeBinding(_ trip: Trip) -> Binding<UUID?> {
-        Binding(
-            get: { trip.placeID },
-            set: { model.assignPlace(tripID: trip.id, placeID: $0) }
-        )
     }
 
     // MARK: - ヒット記録
@@ -997,6 +977,10 @@ struct TripDetailView: View {
         if !memoInitialized, let trip {
             memoText = trip.memo
             memoInitialized = true
+        }
+        if !placeNameInitialized, let trip {
+            placeNameText = model.placeName(for: trip) ?? ""
+            placeNameInitialized = true
         }
     }
 }

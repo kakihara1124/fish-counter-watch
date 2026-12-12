@@ -323,13 +323,15 @@ final class PhoneModel {
         reload()
     }
 
-    /// 場所を新規作成して、そのまま釣行へ割り当てる（後付けフロー。M7b）。
-    /// 座標は釣行の開始時座標を代表点として引き継ぐ。
+    /// 場所名で find-or-create して、そのまま釣行へ割り当てる（後付けフロー。M7b）。
+    /// 同名の場所が既にあれば再利用し、無ければ新規作成する（項目28:
+    /// 場所は一覧から選ばず、名前の直接入力に一本化）。
+    /// 座標は釣行の開始時座標を代表点として引き継ぐ（新規作成時のみ使われる）。
     func createPlaceAndAssign(tripID: UUID, name: String) {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty, let trip = trip(id: tripID) else { return }
         do {
-            let place = try repository.createPlace(
+            let place = try repository.findOrCreatePlace(
                 name: trimmed,
                 latitude: trip.latitude,
                 longitude: trip.longitude
@@ -378,18 +380,17 @@ final class PhoneModel {
         kind: TripKind,
         startedAt: Date,
         endedAt: Date,
-        placeID: UUID?,
         newPlaceName: String?,
         speciesID: UUID?,
         count: Int
     ) {
         do {
             let trip = try repository.startTrip(kind: kind, startedAt: startedAt)
-            var targetPlaceID = placeID
+            var targetPlaceID: UUID?
             if let newPlaceName {
                 let trimmed = newPlaceName.trimmingCharacters(in: .whitespacesAndNewlines)
                 if !trimmed.isEmpty {
-                    let place = try repository.createPlace(name: trimmed)
+                    let place = try repository.findOrCreatePlace(name: trimmed)
                     targetPlaceID = place.id
                 }
             }
