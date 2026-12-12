@@ -353,15 +353,31 @@ struct SettingsView: View {
             planProductRow(plan: .pro, name: "プロ", fallbackPrice: "年¥1,500",
                            detail: "分析フルセット／潮汐・月齢／サイズ記録／CSV書き出し")
 
-            Button("購入を復元") {
+            Button {
                 Task { await subs.restore() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("購入を復元")
+                    if subs.isRestoring {
+                        ProgressView()
+                    }
+                }
             }
+            .disabled(subs.isRestoring)
             .foregroundStyle(PhonePalette.accent)
             .phoneListRow()
 
-            Button("サブスクリプションを管理") {
+            Button {
                 Task { await subs.showManageSubscriptions() }
+            } label: {
+                HStack(spacing: 6) {
+                    Text("サブスクリプションを管理")
+                    if subs.isOpeningManageSubscriptions {
+                        ProgressView()
+                    }
+                }
             }
+            .disabled(subs.isOpeningManageSubscriptions)
             .foregroundStyle(PhonePalette.accent)
             .phoneListRow()
 

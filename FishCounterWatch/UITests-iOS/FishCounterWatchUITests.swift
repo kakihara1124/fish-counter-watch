@@ -130,4 +130,58 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(shareHeader.waitForExistence(timeout: 10), "釣果の共有セクションが見つかりません")
         takeScreenshot(app, name: "ios-07-history-detail-share")
     }
+
+    /// 設定のプラン欄: 「購入を復元」と「サブスクリプションの管理」が
+    /// 無反応に見えないことを確認する（実機フィードバック項目24）。
+    ///
+    /// 復元は結果（復元した／見つからない／確認できない）のいずれかが
+    /// 必ずメッセージとして出ること。管理は、シートが開くか、開けない
+    /// 旨のメッセージが出るかのどちらかになること。
+    /// ※ StoreKit テスト環境（.storekit 設定）での確認であり、実購入の
+    ///   復元そのものは App Store Connect の商品登録後に別途検証する。
+    func test08SettingsPlanButtons() {
+        let app = launchSeeded()
+        app.buttons["設定"].tap()
+        XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
+
+        let restoreButton = app.buttons["購入を復元"]
+        for _ in 0..<12 where !restoreButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(restoreButton.waitForExistence(timeout: 10), "購入を復元ボタンが見つかりません")
+        takeScreenshot(app, name: "ios-13-plan-section")
+
+        restoreButton.tap()
+        let restoreResults = [
+            "購入を復元しました。",
+            "復元できる購入が見つかりませんでした。",
+            "復元を確認できませんでした。通信環境を確認してもう一度お試しください。",
+        ]
+        var restoreShown = false
+        for _ in 0..<30 where !restoreShown {
+            restoreShown = restoreResults.contains { app.staticTexts[$0].exists }
+            if !restoreShown {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        takeScreenshot(app, name: "ios-14-plan-restore-result")
+        XCTAssertTrue(restoreShown, "復元の結果メッセージが表示されませんでした")
+
+        let manageButton = app.buttons["サブスクリプションの管理"]
+        for _ in 0..<4 where !manageButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(manageButton.waitForExistence(timeout: 10), "サブスクリプションの管理ボタンが見つかりません")
+        manageButton.tap()
+        let manageFallback = app.staticTexts["サブスクリプションの管理画面を開けませんでした。App Store アプリの「サブスクリプション」からも確認・解約できます。"]
+        var manageResponded = false
+        for _ in 0..<30 where !manageResponded {
+            manageResponded = manageFallback.exists || app.sheets.firstMatch.exists
+            if !manageResponded {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        takeScreenshot(app, name: "ios-15-plan-manage-result")
+        XCTAssertTrue(manageResponded, "管理シートも、開けない旨のメッセージも表示されませんでした")
+    }
 }

@@ -29,8 +29,14 @@ final class SubscriptionManager {
     private(set) var products: [Product] = []
     /// 商品の読み込み中かどうか。
     private(set) var isLoadingProducts = false
-    /// 購入・復元の結果メッセージ（画面表示用。成功時は nil）。
+    /// 購入・復元の結果メッセージ（画面表示用）。
+    /// 復元は結果が成功・該当なし・失敗のどれでも必ずメッセージを出す
+    /// （無表示だと「押しても反応がない」ように見えるため。項目24）。
     var notice: String?
+    /// 復元の処理中かどうか（画面の処理中表示・二重タップ防止用）。
+    private(set) var isRestoring = false
+    /// 管理画面を開いている途中かどうか（同上）。
+    private(set) var isOpeningManageSubscriptions = false
 
     private let appModel: AppModel
     /// 直近に解決した購入（時間経過による再判定に使う）。
@@ -118,8 +124,14 @@ final class SubscriptionManager {
     }
 
     /// 購入の復元（審査必須の導線。§5.4）。`AppStore.sync()` 後に読み直す。
+    ///
+    /// 結果は成功・該当なし・失敗の全てで `notice` に出す（項目24:
+    /// 成功時に無表示だと、初月解放中でプラン表示が変わらない場合に
+    /// 画面が完全に無変化になり「押しても反応がない」ように見えた）。
     func restore() async {
         notice = nil
+        isRestoring = true
+        defer { isRestoring = false }
         do {
             try await AppStore.sync()
         } catch {
@@ -133,19 +145,36 @@ final class SubscriptionManager {
         // 誤報してしまう。
         if lastPurchased == nil {
             notice = "復元できる購入が見つかりませんでした。"
+        } else {
+            notice = "購入を復元しました。"
         }
     }
 
     /// App Store のサブスクリプション管理画面を開く（解約・プラン変更の導線）。
+    ///
+    /// 開けない環境（商品未登録・購入履歴なし・シーン取得失敗など）では
+    /// エラーを握り潰さず、開けなかった旨と App Store アプリ側の代替
+    /// 導線を `notice` に出す（項目24: 従来は `try?` で無反応だった）。
     func showManageSubscriptions() async {
         #if canImport(UIKit)
+        notice = nil
+        isOpeningManageSubscriptions = true
+        defer { isOpeningManageSubscriptions = false }
+        let fallbackNotice = "サブスクリプションの管理画面を開けませんでした。App Store アプリの「サブスクリプション」からも確認・解約できます。"
         guard let scene = UIApplication.shared.connectedScenes
             .compactMap({ $0 as? UIWindowScene })
             .first(where: { $0.activationState == .foregroundActive })
             ?? UIApplication.shared.connectedScenes
                 .compactMap({ $0 as? UIWindowScene }).first
-        else { return }
-        try? await AppStore.showManageSubscriptions(in: scene)
+        else {
+            notice = fallbackNotice
+            return
+        }
+        do {
+            try await AppStore.showManageSubscriptions(in: scene)
+        } catch {
+            notice = fallbackNotice
+        }
         await refreshEntitlements()
         #endif
     }
