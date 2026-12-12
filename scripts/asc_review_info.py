@@ -299,6 +299,9 @@ def main():
                   f"name={sa.get('name')!r} groupLevel={sa.get('groupLevel')} "
                   f"familyShareable={sa.get('familyShareable')} "
                   f"subscriptionPeriod={sa.get('subscriptionPeriod')}")
+            print(f"    FULL attributes: {json.dumps(sa, ensure_ascii=False)}")
+            imgs, ist, _ = c.get_all(f"/v1/subscriptions/{s['id']}/images", params={"limit": 10})
+            print(f"    promotional images: {len(imgs)} (GET HTTP {ist})")
             locs, lst, _ = c.get_all(f"/v1/subscriptions/{s['id']}/subscriptionLocalizations",
                                      params={"limit": 50})
             print(f"    localizations: {len(locs)} (GET HTTP {lst})")
