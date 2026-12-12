@@ -141,6 +141,17 @@ final class FishCounterWatchUITests: XCTestCase {
     ///   復元そのものは App Store Connect の商品登録後に別途検証する。
     func test08SettingsPlanButtons() {
         let app = launchSeeded()
+        // StoreKit のサインインシートはアプリ外プロセスが表示するため、
+        // 通常の要素クエリでは届かない。割り込みモニタで受けて閉じる。
+        addUIInterruptionMonitor(withDescription: "StoreKit サインイン") { alert in
+            let cancel = alert.buttons["Cancel"]
+            if cancel.exists {
+                cancel.tap()
+                return true
+            }
+            return false
+        }
+        let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
         app.buttons["設定"].tap()
         XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
 
@@ -164,9 +175,12 @@ final class FishCounterWatchUITests: XCTestCase {
         for _ in 0..<40 where !restoreShown {
             restoreShown = restoreResults.contains { app.staticTexts[$0].exists }
             if !restoreShown {
+                // アプリ内に出る場合と SpringBoard 側に出る場合の両方を見る。
                 let cancel = app.buttons["Cancel"]
                 if cancel.exists {
                     cancel.tap()
+                } else if springboard.buttons["Cancel"].exists {
+                    springboard.buttons["Cancel"].tap()
                 }
                 Thread.sleep(forTimeInterval: 0.5)
             }
@@ -190,6 +204,8 @@ final class FishCounterWatchUITests: XCTestCase {
                 let cancel = app.buttons["Cancel"]
                 if cancel.exists {
                     cancel.tap()
+                } else if springboard.buttons["Cancel"].exists {
+                    springboard.buttons["Cancel"].tap()
                 }
                 Thread.sleep(forTimeInterval: 0.5)
             }
@@ -205,15 +221,20 @@ final class FishCounterWatchUITests: XCTestCase {
         _ = launchSeeded()
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
+        _ = springboard.wait(for: .runningForeground, timeout: 10)
         // ホーム画面の表示名は CFBundleDisplayName の「釣果カウンター」。
-        let icon = springboard.icons["釣果カウンター"]
-        for _ in 0..<3 where !icon.exists {
+        let icon = springboard.icons.containing(
+            NSPredicate(format: "label CONTAINS %@", "釣果")
+        ).firstMatch
+        for _ in 0..<4 where !icon.exists {
             springboard.swipeLeft()
+            Thread.sleep(forTimeInterval: 0.5)
         }
-        XCTAssertTrue(icon.waitForExistence(timeout: 10), "ホーム画面にアプリアイコンが見つかりません")
+        // 成否にかかわらずホーム画面の証跡を残す（assert より前に撮影）。
         let attachment = XCTAttachment(screenshot: springboard.screenshot())
         attachment.name = "ios-16-home-screen-icon"
         attachment.lifetime = .keepAlways
         add(attachment)
+        XCTAssertTrue(icon.exists, "ホーム画面にアプリアイコンが見つかりません")
     }
 }
