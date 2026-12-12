@@ -286,18 +286,25 @@ final class FishCounterWatchWatchUITests: XCTestCase {
     // MARK: - 魚種のその場新規作成（W1B / W3）
 
     /// 魚種リスト末尾の「新規作成」行までスクロールしてタップする。
-    /// 行は候補（シード8種）の後ろにあるため、カルーセルリストを送る必要がある。
-    private func tapCreateSpeciesRow(_ app: XCUIApplication) {
+    ///
+    /// カルーセルリストでは画面外の行がアクセシビリティ階層に現れないため、
+    /// 行は「送りながら探す」必要がある（存在確認→スワイプを繰り返す）。
+    /// 見つけてタップできたら true を返す。
+    private func tryTapCreateSpeciesRow(_ app: XCUIApplication) -> Bool {
         let createRow = app.buttons["新規作成"]
-        XCTAssertTrue(createRow.waitForExistence(timeout: 10), "魚種リストに「新規作成」行がありません")
-        // リストの落ち着きを待つ（tapSpeciesRow と同じ作法）。
-        Thread.sleep(forTimeInterval: 1.5)
-        for _ in 0..<8 where !createRow.isHittable {
+        for _ in 0..<12 {
+            if createRow.exists && createRow.isHittable {
+                createRow.tap()
+                return true
+            }
             app.swipeUp()
-            Thread.sleep(forTimeInterval: 0.5)
+            Thread.sleep(forTimeInterval: 0.6)
         }
-        XCTAssertTrue(createRow.isHittable, "「新規作成」行までスクロールできませんでした")
-        createRow.tap()
+        if createRow.exists && createRow.isHittable {
+            createRow.tap()
+            return true
+        }
+        return false
     }
 
     /// 「新規作成」行から作成画面を開き、名前を入力して「作成」まで進める。
@@ -305,11 +312,18 @@ final class FishCounterWatchWatchUITests: XCTestCase {
     /// 入力は watchOS 標準のテキスト入力に委ねる設計のため、フィールドを
     /// タップしてシステムの入力 UI を出し、`typeText` で流し込む。
     private func createSpeciesFromList(_ app: XCUIApplication, name: String, screenshot: String) {
-        tapCreateSpeciesRow(app)
+        // リストの落ち着きを待つ（tapSpeciesRow と同じ作法）。
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(
+            tryTapCreateSpeciesRow(app),
+            "魚種リストに「新規作成」行が見つかりませんでした"
+        )
+        takeScreenshot(app, name: "watch-15-species-list-debug")
         let field = app.textFields["魚種名"]
         if !field.waitForExistence(timeout: 5) {
-            // リスト行のタップ取りこぼし時は1回だけ再タップする。
-            tapCreateSpeciesRow(app)
+            // リスト行のタップ取りこぼし時は1回だけ再タップを試す
+            // （既に作成画面へ進んでいたら行は無いので結果は無視する）。
+            _ = tryTapCreateSpeciesRow(app)
         }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "作成画面の入力欄が表示されませんでした")
         takeScreenshot(app, name: screenshot)
