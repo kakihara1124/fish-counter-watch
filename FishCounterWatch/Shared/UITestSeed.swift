@@ -11,6 +11,8 @@ import FishingCore
 /// モード:
 /// - `watchStart`: Watch 用。魚種プリセットのみ・設定未受信（上限行なしの W1／基本フロー用）
 /// - `watchStartLimit`: Watch 用。魚種プリセット＋上限設定 ON の配信（上限行ありの W1）
+/// - `watchStartMax`: Watch 用。魚種プリセット＋フィールド候補あり＋上限設定 ON の
+///   配信（W1 の縦要素が最大になる最悪条件。小さい Watch でのレイアウト溢れ確認用）
 /// - `watchActive`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、現在魚種はサワラ）
 /// - `watchActiveNight`: `watchActive` ＋夜間モードを端末ローカル設定で ON にする
 /// - `watchLimit`: Watch 用。プリセット＋進行中の釣行（サワラ5＋アジ3、キープ上限9匹）。
@@ -36,6 +38,8 @@ enum UITestSeed {
                 try seedWatchStart(repository: repository)
             case "watchStartLimit":
                 try seedWatchStart(repository: repository, limitEnabled: true)
+            case "watchStartMax":
+                try seedWatchStartMax(repository: repository)
             case "watchActive":
                 try seedWatchActive(repository: repository, night: false)
             case "watchActiveNight":
@@ -102,6 +106,14 @@ enum UITestSeed {
         } else {
             UserDefaults.standard.removeObject(forKey: AppSettingsKeys.delivered)
         }
+    }
+
+    /// W1 の最悪条件シード: フィールド候補あり＋上限行 ON。
+    /// フィールドプリセットの投入は iPhone 側の初回処理（AppModel）が担うため、
+    /// Watch 単体の撮影ではここで明示的に投入する。
+    private static func seedWatchStartMax(repository: TripRepository) throws {
+        try seedWatchStart(repository: repository, limitEnabled: true)
+        _ = try repository.seedFieldPresets()
     }
 
     private static func storeDeliveredSettings(keepLimitEnabled: Bool) {

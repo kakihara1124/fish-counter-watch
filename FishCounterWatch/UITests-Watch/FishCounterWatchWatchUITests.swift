@@ -5,6 +5,7 @@ import XCTest
 /// 起動引数 `-UITestSeed <mode>` で状態を作り分ける:
 /// - `watchStart`: 魚種だけ投入・設定未受信（上限行なしの W1／基本フローの出発点）
 /// - `watchStartLimit`: 上限設定 ON 相当（上限行ありの W1）
+/// - `watchStartMax`: フィールド候補あり＋上限設定 ON 相当（W1 の要素が最大）
 /// - `watchActive`: 進行中の釣行を投入（W2 に合計8匹で直接入る）
 /// - `watchActiveNight`: 進行中の釣行＋夜間モード ON
 ///
@@ -174,6 +175,37 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "上限接近状態のキープ数が表示されませんでした"
         )
         takeScreenshot(app, name: "watch-07-w2-limit-approaching")
+    }
+
+    /// W1 の最悪条件（フィールド候補あり＋上限行 ON）: 縦要素が最大でも
+    /// 「釣行スタート」ボタンまで届くことの確認。小さい Watch では内容が
+    /// 画面に収まらないため、必要ならスクロールしてボタンがタップ可能に
+    /// なることまで見る（レイアウト溢れの回帰テスト）。
+    func test08W1StartMaxScreenshot() {
+        let app = launch(mode: "watchStartMax")
+        let startButton = app.buttons["釣行スタート"]
+        XCTAssertTrue(
+            startButton.waitForExistence(timeout: 20),
+            "W1（最悪条件）の開始ボタンが表示されませんでした"
+        )
+        XCTAssertTrue(
+            app.staticTexts["keep-limit-label"].waitForExistence(timeout: 10),
+            "W1（最悪条件）に上限行が表示されませんでした"
+        )
+        XCTAssertTrue(
+            app.staticTexts["フィールド"].waitForExistence(timeout: 10),
+            "W1（最悪条件）にフィールド見出しが表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-08-w1-start-max")
+        // 収まっていない場合はスクロールで開始ボタンまで届くこと。
+        for _ in 0..<3 where !startButton.isHittable {
+            app.swipeUp()
+        }
+        takeScreenshot(app, name: "watch-09-w1-start-max-scrolled")
+        XCTAssertTrue(
+            startButton.isHittable,
+            "スクロールしても開始ボタンに届きませんでした（frame: \(startButton.frame)）"
+        )
     }
 
     /// iPhone 設定でキープ上限アラートを ON にした場合だけ出る W1 の上限行。
