@@ -157,10 +157,17 @@ final class FishCounterWatchUITests: XCTestCase {
             "復元できる購入が見つかりませんでした。",
             "復元を確認できませんでした。通信環境を確認してもう一度お試しください。",
         ]
+        // AppStore.sync() は環境により Apple Account のサインインシートを
+        // 先に出す（シミュレータで実測）。その場合はキャンセルで閉じて
+        // 結果表示に進ませる。
         var restoreShown = false
-        for _ in 0..<30 where !restoreShown {
+        for _ in 0..<40 where !restoreShown {
             restoreShown = restoreResults.contains { app.staticTexts[$0].exists }
             if !restoreShown {
+                let cancel = app.buttons["Cancel"]
+                if cancel.exists {
+                    cancel.tap()
+                }
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
@@ -175,9 +182,15 @@ final class FishCounterWatchUITests: XCTestCase {
         manageButton.tap()
         let manageFallback = app.staticTexts["サブスクリプションの管理画面を開けませんでした。App Store アプリの「サブスクリプション」からも確認・解約できます。"]
         var manageResponded = false
-        for _ in 0..<30 where !manageResponded {
+        for _ in 0..<40 where !manageResponded {
             manageResponded = manageFallback.exists || app.sheets.firstMatch.exists
             if !manageResponded {
+                // 管理でもサインインシートが出る場合はキャンセルで閉じる
+                // （閉じれば API が失敗し、代替案内の表示に進む）。
+                let cancel = app.buttons["Cancel"]
+                if cancel.exists {
+                    cancel.tap()
+                }
                 Thread.sleep(forTimeInterval: 0.5)
             }
         }
@@ -192,7 +205,8 @@ final class FishCounterWatchUITests: XCTestCase {
         _ = launchSeeded()
         XCUIDevice.shared.press(.home)
         let springboard = XCUIApplication(bundleIdentifier: "com.apple.springboard")
-        let icon = springboard.icons["Fish Counter Watch"]
+        // ホーム画面の表示名は CFBundleDisplayName の「釣果カウンター」。
+        let icon = springboard.icons["釣果カウンター"]
         for _ in 0..<3 where !icon.exists {
             springboard.swipeLeft()
         }
