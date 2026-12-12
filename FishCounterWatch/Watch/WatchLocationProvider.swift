@@ -9,7 +9,10 @@ import FishingCore
 /// - 許可は初回の釣行開始時に、アプリ側の説明シート（W1）を出した後で
 ///   ここから OS の許可を求める。拒否・失敗の場合は座標なしで釣行を続ける
 /// - 取得した fix は FishingCore の `CoordinateCapture` で妥当性を判定し、
-///   精度の悪いもの・ダミー値は記録しない
+///   精度の悪いもの・ダミー値は記録しない。粗い fix（精度100m超）では
+///   終了せず、`startUpdatingLocation` で妥当な fix が得られるまで
+///   タイムアウトまで待ち続ける（一発取得の `requestLocation` は
+///   キャッシュ等の粗い fix で即終了してしまうため使わない）
 ///
 /// スレッド: CLLocationManager の delegate はメインランループで呼ばれる前提で、
 /// 本クラスの状態はメインからのみ触る（ViewModel と同じ実行コンテキスト）。
@@ -54,12 +57,15 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
 
     /// 1回だけ位置を取得する。
     ///
-    /// - 許可済みなら即 `requestLocation`
-    /// - 未決定なら許可の結果を待ってから取得する（説明シート直後の開始で、
-    ///   ダイアログの応答前に開始処理が進むため）
+    /// - 許可済みなら即、位置更新（`startUpdatingLocation`）を開始する
+    /// - 未決定なら自ら OS の許可を求め、結果を待ってから取得する
+    ///   （説明シート直後の開始で、ダイアログの応答前に開始処理が進む
+    ///   ため。ここで求めないと、説明シートで「許可しないで開始」を
+    ///   選んだ後に二度と許可を求める機会がなく、毎回タイムアウトで
+    ///   座標なしになっていた）
     /// - 拒否済み・失敗・タイムアウトなら nil で完了する
     ///
-    /// completion は必ず1回だけ呼ばれる。
+    /// completion は必ず1回だけ呼ばれる。終了時は必ず位置更新を止める。
     func requestSingleFix(completion: @escaping (GeoCoordinate?) -> Void) {
         finishPending(with: nil)
         switch authorization {
@@ -68,10 +74,11 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         case .authorized:
             pendingCompletion = completion
             startTimeout()
-            manager.requestLocation()
+            manager.startUpdatingLocation()
         case .notDetermined:
             pendingCompletion = completion
             startTimeout()
+            manager.requestWhenInUseAuthorization()
             // 許可結果は locationManagerDidChangeAuthorization で受ける。
         }
     }
@@ -82,7 +89,7 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         guard pendingCompletion != nil else { return }
         switch authorization {
         case .authorized:
-            manager.requestLocation()
+            manager.startUpdatingLocation()
         case .denied:
             finishPending(with: nil)
         case .notDetermined:
@@ -94,24 +101,31 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         _ manager: CLLocationManager,
         didUpdateLocations locations: [CLLocation]
     ) {
-        guard let location = locations.last else {
-            finishPending(with: nil)
-            return
-        }
+        // 妥当な fix が得られたら即終了する。粗い fix（精度100m超）や
+        // 空の更新では終了せず、タイムアウトまで待ち続ける。
+        guard let location = locations.last else { return }
         let coordinate = GeoCoordinate(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude
         )
-        finishPending(with: CoordinateCapture.validated(
+        guard let validated = CoordinateCapture.validated(
             coordinate,
             horizontalAccuracy: location.horizontalAccuracy
-        ))
+        ) else {
+            return
+        }
+        finishPending(with: validated)
     }
 
     func locationManager(
         _ manager: CLLocationManager,
         didFailWithError error: Error
     ) {
+        // 一時的な取得不能（locationUnknown）は更新を続けて回復を待つ。
+        // それ以外の失敗は座標なしで完了する。
+        if let clError = error as? CLError, clError.code == .locationUnknown {
+            return
+        }
         finishPending(with: nil)
     }
 
@@ -132,6 +146,7 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     private func finishPending(with coordinate: GeoCoordinate?) {
         timeoutWorkItem?.cancel()
         timeoutWorkItem = nil
+        manager.stopUpdatingLocation()
         let completion = pendingCompletion
         pendingCompletion = nil
         completion?(coordinate)

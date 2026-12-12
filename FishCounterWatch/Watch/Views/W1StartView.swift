@@ -2,8 +2,9 @@ import SwiftUI
 
 /// W1 釣行開始。
 ///
-/// 初期状態の要素は「本命魚種ボタン／開始ボタン」だけを画面中央に
-/// 縦に集約する。キープ上限の行は、iPhone 設定で ON にした場合だけ加える
+/// 初期状態の要素は「本命魚種ボタン／フィールドボタン／開始ボタン」を
+/// 画面中央に縦に集約する。フィールドボタンは候補が1件以上ある場合だけ
+/// 加える（0件ならフィールドなしで開始できる）。キープ上限の行は、iPhone 設定で ON にした場合だけ加える
 /// （2026-12-10 の変更。前回サマリーや潮まわり等の埋め草カードは入れない）。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
@@ -42,6 +43,39 @@ struct W1StartView: View {
                     .contentShape(RoundedRectangle(cornerRadius: 10))
                 }
                 .buttonStyle(.plain)
+            }
+
+            // フィールド（ボタン1個。タップでフィールドリスト W1C を開く。
+            // 本命魚種ボタンと同じ見た目・導線。候補が0件のときは出さない）
+            if !session.fieldCandidates.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("フィールド")
+                        .font(.system(size: 12))
+                        .foregroundStyle(palette.textSub)
+                    Button {
+                        session.goToStartField()
+                    } label: {
+                        HStack {
+                            Text(session.fieldName(for: session.selectedFieldID))
+                                .font(.system(size: 19, weight: .heavy))
+                                .foregroundStyle(palette.textPrimary)
+                            Spacer()
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 14, weight: .bold))
+                                .foregroundStyle(palette.accent)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 14)
+                        .background(palette.surface, in: RoundedRectangle(cornerRadius: 10))
+                        .overlay(
+                            RoundedRectangle(cornerRadius: 10)
+                                .stroke(palette.actionBright, lineWidth: 1.5)
+                        )
+                        // 面全体をヒット領域として明示する（短タップの取りこぼし防止）
+                        .contentShape(RoundedRectangle(cornerRadius: 10))
+                    }
+                    .buttonStyle(.plain)
+                }
             }
 
             // 魚種がまだ届いていないときの案内（レビュー 中-4）。
