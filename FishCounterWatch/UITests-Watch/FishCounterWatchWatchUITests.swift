@@ -67,7 +67,23 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W1 の開始ボタンが表示されませんでした"
         )
         XCTAssertFalse(app.staticTexts["keep-limit-label"].exists, "初期状態の W1 に上限行が出ています")
+        // 夜間切替ボタンが魚種ボタンと重ならず、タップで実際に状態が
+        // 変わること（実機フィードバック項目16の回帰確認）。
+        let nightToggle = app.buttons["night-mode-toggle"]
+        XCTAssertTrue(nightToggle.waitForExistence(timeout: 10), "夜間切替ボタンが表示されませんでした")
+        XCTAssertTrue(nightToggle.isHittable, "夜間切替ボタンがタップ可能ではありません")
+        let speciesButton = app.buttons["start-species-button"]
+        XCTAssertTrue(speciesButton.waitForExistence(timeout: 10), "魚種ボタンが表示されませんでした")
+        XCTAssertFalse(
+            nightToggle.frame.intersects(speciesButton.frame),
+            "夜間切替ボタンと魚種ボタンが重なっています"
+        )
         takeScreenshot(app, name: "watch-01-w1-start")
+        nightToggle.tap()
+        XCTAssertTrue(
+            app.buttons["night-mode-toggle"].label.contains("固定中"),
+            "夜間切替ボタンをタップしても状態が変わりませんでした"
+        )
     }
 
     func test02W2CounterScreenshot() {
@@ -116,7 +132,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         }
         XCTAssertTrue(plusOneButton(app, total: 4).waitForExistence(timeout: 10))
 
-        // 終了確認（W4）を開いて撮影し、確定して W1 に戻る。
+        // 終了確認（W4）を開いて撮影し、確定 → サマリー（W4B）→「完了」で W1 に戻る。
         app.buttons["終了"].tap()
         let confirm = app.buttons["確定して終了"]
         if !confirm.waitForExistence(timeout: 3) {
@@ -125,6 +141,9 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "W4 が表示されませんでした")
         takeScreenshot(app, name: "watch-04-w4-finish")
         confirm.tap()
+        let done = app.buttons["完了"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "終了サマリー（W4B）が表示されませんでした")
+        done.tap()
         XCTAssertTrue(
             app.buttons["釣行スタート"].waitForExistence(timeout: 15),
             "終了後に W1 へ戻りませんでした"
@@ -140,8 +159,8 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         takeScreenshot(app, name: "watch-05-w2-night")
     }
 
-    /// W4（終了確認）の撮影と、終了確定→W1 復帰の確認。
-    /// 基本フロー（test03）とは別経路で W4 を押さえるためのテスト。
+    /// W4（終了確認）と W4B（終了直後のサマリー）の撮影、完了→W1 復帰の確認。
+    /// 基本フロー（test03）とは別経路で W4/W4B を押さえるためのテスト。
     /// 終了ボタンは W2 の通常ボタンで、リスト行タップの影響を受けない。
     func test05W4FinishScreenshot() {
         let app = launch(mode: "watchActive")
@@ -157,6 +176,15 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         XCTAssertTrue(confirm.waitForExistence(timeout: 15), "W4 が表示されませんでした")
         takeScreenshot(app, name: "watch-04-w4-finish")
         confirm.tap()
+        // 確定直後はサマリー（W4B）: 合計と魚種別内訳が主役（項目17）。
+        let done = app.buttons["完了"]
+        XCTAssertTrue(done.waitForExistence(timeout: 15), "終了サマリー（W4B）が表示されませんでした")
+        XCTAssertTrue(
+            app.staticTexts["釣果サマリー"].waitForExistence(timeout: 10),
+            "サマリーの見出しが表示されませんでした"
+        )
+        takeScreenshot(app, name: "watch-10-w4-summary")
+        done.tap()
         XCTAssertTrue(
             app.buttons["釣行スタート"].waitForExistence(timeout: 15),
             "終了後に W1 へ戻りませんでした"
@@ -171,7 +199,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W2（上限接近・合計8匹）が表示されませんでした"
         )
         XCTAssertTrue(
-            app.staticTexts["キープ 8/9"].waitForExistence(timeout: 10),
+            app.staticTexts["キープ 8/9 匹"].waitForExistence(timeout: 10),
             "上限接近状態のキープ数が表示されませんでした"
         )
         takeScreenshot(app, name: "watch-07-w2-limit-approaching")
@@ -195,6 +223,17 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         XCTAssertTrue(
             app.staticTexts["フィールド"].waitForExistence(timeout: 10),
             "W1（最悪条件）にフィールド見出しが表示されませんでした"
+        )
+        // 最悪条件でも夜間切替ボタンが魚種ボタンと重ならずタップ可能
+        // であること（実機フィードバック項目16の回帰確認）。
+        let nightToggle = app.buttons["night-mode-toggle"]
+        XCTAssertTrue(nightToggle.waitForExistence(timeout: 10), "W1（最悪条件）に夜間切替ボタンが表示されませんでした")
+        XCTAssertTrue(nightToggle.isHittable, "W1（最悪条件）で夜間切替ボタンがタップ可能ではありません")
+        let speciesButton = app.buttons["start-species-button"]
+        XCTAssertTrue(speciesButton.waitForExistence(timeout: 10), "W1（最悪条件）に魚種ボタンが表示されませんでした")
+        XCTAssertFalse(
+            nightToggle.frame.intersects(speciesButton.frame),
+            "W1（最悪条件）で夜間切替ボタンと魚種ボタンが重なっています"
         )
         takeScreenshot(app, name: "watch-08-w1-start-max")
         // 収まっていない場合はスクロールで開始ボタンまで届くこと。
