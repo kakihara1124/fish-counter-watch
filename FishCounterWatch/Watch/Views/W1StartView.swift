@@ -33,9 +33,14 @@ struct W1StartView: View {
     /// 内容自身のフレームを onGeometryChange で測る。
     @State private var contentHeight: CGFloat = 0
 
+    /// ScrollView 自体の表示領域の高さ。内容の minHeight と溢れ判定は
+    /// 画面全体ではなくこの実寸に対して行う（画面全体を基準にすると、
+    /// セーフエリア分だけ内容が常に溢れた扱いになり、収まる条件でも
+    /// 目印が出てしまうため）。
+    @State private var viewportHeight: CGFloat = 0
+
     var body: some View {
         let palette = session.palette
-        GeometryReader { proxy in
         ScrollView {
         VStack(spacing: 12) {
             // 本命魚種（ボタン1個。タップで全魚種リスト W1B を開く）
@@ -181,17 +186,22 @@ struct W1StartView: View {
         .frame(maxWidth: .infinity)
         // 収まるときは表示領域いっぱいに広げて中央集約し、
         // 溢れるときは内容の高さで伸びてスクロール対象になる。
-        .frame(minHeight: proxy.size.height, alignment: .center)
+        .frame(minHeight: viewportHeight, alignment: .center)
         .onGeometryChange(for: CGFloat.self) { geometry in
             geometry.size.height
         } action: { _, newHeight in
             contentHeight = newHeight
         }
         }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.height
+        } action: { _, newHeight in
+            viewportHeight = newHeight
+        }
         // 内容が溢れているときだけ、下端に「下に続きがある」目印を出す
         // （項目22）。タップは妨げない。
         .overlay(alignment: .bottom) {
-            if contentHeight > proxy.size.height + 0.5 {
+            if viewportHeight > 0, contentHeight > viewportHeight + 0.5 {
                 Image(systemName: "chevron.down")
                     .font(.system(size: 10, weight: .bold))
                     .foregroundStyle(palette.textSub)
@@ -199,7 +209,6 @@ struct W1StartView: View {
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
-        }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
