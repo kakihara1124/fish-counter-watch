@@ -28,14 +28,10 @@ struct W1StartView: View {
     @Bindable var session: WatchSessionModel
 
     /// スクロール内容の実測高さ（目印の表示判定用）。
+    /// PreferenceKey を ScrollView 内の背景で測る方法は、watchOS では
+    /// 表示範囲に切り取られた高さが返り溢れを検出できなかったため、
+    /// 内容自身のフレームを onGeometryChange で測る。
     @State private var contentHeight: CGFloat = 0
-
-    private struct ContentHeightKey: PreferenceKey {
-        static let defaultValue: CGFloat = 0
-        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
-            value = nextValue()
-        }
-    }
 
     var body: some View {
         let palette = session.palette
@@ -186,11 +182,10 @@ struct W1StartView: View {
         // 収まるときは表示領域いっぱいに広げて中央集約し、
         // 溢れるときは内容の高さで伸びてスクロール対象になる。
         .frame(minHeight: proxy.size.height, alignment: .center)
-        .background {
-            GeometryReader { contentProxy in
-                Color.clear
-                    .preference(key: ContentHeightKey.self, value: contentProxy.size.height)
-            }
+        .onGeometryChange(for: CGFloat.self) { geometry in
+            geometry.size.height
+        } action: { _, newHeight in
+            contentHeight = newHeight
         }
         }
         // 内容が溢れているときだけ、下端に「下に続きがある」目印を出す
@@ -205,7 +200,6 @@ struct W1StartView: View {
                     .accessibilityHidden(true)
             }
         }
-        .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
