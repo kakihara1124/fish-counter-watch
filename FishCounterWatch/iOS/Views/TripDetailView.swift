@@ -537,7 +537,7 @@ struct TripDetailView: View {
                         y: .value("潮位", point.level)
                     )
                     .interpolationMethod(.monotone)
-                    .foregroundStyle(PhonePalette.accent)
+                    .foregroundStyle(PhonePalette.tide)
                 }
                 ForEach(day.events, id: \.time) { event in
                     RuleMark(x: .value("満干潮", event.time))
@@ -551,7 +551,7 @@ struct TripDetailView: View {
                             at: hit.caughtAt, hourlyLevelsCm: day.hourlyLevelsCm,
                             dayStart: dayStart))
                     )
-                    .foregroundStyle(Color(fcHex: 0xFFB02E))
+                    .foregroundStyle(PhonePalette.warn)
                     .symbolSize(70)
                 }
             }

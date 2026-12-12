@@ -30,7 +30,7 @@ struct W5LimitAlertView: View {
                         .foregroundStyle(Color(fcHex: 0x241300))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Color(fcHex: 0xFFB02E), in: Capsule())
+                        .background(Color(fcHex: 0xE8B34B), in: Capsule())
                 }
                 .buttonStyle(.plain)
                 Button {
@@ -38,10 +38,10 @@ struct W5LimitAlertView: View {
                 } label: {
                     Text("釣行を終了する")
                         .font(.system(size: 15, weight: .heavy))
-                        .foregroundStyle(Color(fcHex: 0xE8EEF6))
+                        .foregroundStyle(Color(fcHex: 0xEDF1F3))
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Color(fcHex: 0x2A3648), in: Capsule())
+                        .background(Color(fcHex: 0x252F37), in: Capsule())
                 }
                 .buttonStyle(.plain)
             }

@@ -1,38 +1,41 @@
 import SwiftUI
 
-/// iPhone 画面用のカラーパレット（visual-design-v1「深海の紺×緑」）。
+/// iPhone 画面用のカラーパレット（visual-design-v1「夜の海 ― NIGHT SEA」）。
 ///
-/// 色は 緑／琥珀／赤 の3系統を基本とし、青は潮関連の表示にだけ使う
-/// （AI感除去の5修正：色系統の統一）。
+/// 2026-12-12 にユーザーが配色案8「夜の海」を決定し、旧パレット
+/// （深海の紺×緑）から差し替えた。由来は月明かりの夜の海:
+/// 地はグレーが勝つ青灰でほぼ無彩色に寄せ、差し色は月光の銀青を
+/// 1色だけ置く。潮グラフの色は主役から降ろした静かな機能色。
+/// 状態色（接近=琥珀／到達=赤）は意味固定の機能色として維持し、
+/// 夜間モードは赤系のみの原則も維持する。
 ///
-/// 2026-12-12 の E案（現行進化）適用で、色の階段をやめた:
-/// 地（bg）に対して面（surface）は一段だけに絞り、区切りは面の段差では
-/// なく 1px の罫線（border）で作る。緑は「押せるもの・選択中」の役割に
-/// 固定し、注意・危険は差し色より彩度を落として弱くする
+/// E案（現行進化）の形は不変: 地（bg）に対して面（surface）は一段
+/// だけに絞り、区切りは面の段差ではなく 1px の罫線（border）で作る。
+/// 差し色は「押せるもの・選択中」の役割に固定する
 /// （design-ai-feel-analysis.md の原則 3・4）。
 enum PhonePalette {
-    /// アプリ全体の背景（深海の紺）。
-    static let bg = Color(fcHex: 0x0D1420)
+    /// アプリ全体の背景（夜の海の青灰）。
+    static let bg = Color(fcHex: 0x13181D)
     /// カード・リスト行の面（地との段差は最小限にし、罫線と併用する）。
-    static let surface = Color(fcHex: 0x131E2E)
+    static let surface = Color(fcHex: 0x1B2229)
     /// バーの溝・セグメントの器など、面の中の最小限の区画。
-    static let surfaceRaised = Color(fcHex: 0x1A2A44)
+    static let surfaceRaised = Color(fcHex: 0x252F37)
     /// 境界線（区切りの主役）。
-    static let border = Color(fcHex: 0x1F3049)
+    static let border = Color(fcHex: 0x303B44)
     /// 主テキスト。
-    static let text = Color(fcHex: 0xE8EEF6)
+    static let text = Color(fcHex: 0xEDF1F3)
     /// 補助テキスト。
-    static let textSub = Color(fcHex: 0x93A5BB)
-    /// 魚種名などの強調（薄い緑）。
-    static let accent = Color(fcHex: 0x7FD4A8)
-    /// 主アクション・バーの緑（単色フラット。押せるもの・選択中だけに使う）。
-    static let action = Color(fcHex: 0x2FBF71)
-    /// 注意（上限接近。差し色より弱く）。
-    static let warn = Color(fcHex: 0xD9A441)
-    /// 危険（上限到達・削除。差し色より弱く）。
-    static let danger = Color(fcHex: 0xE5484D)
-    /// 潮関連のみに使う青。
-    static let tide = Color(fcHex: 0x409CFF)
+    static let textSub = Color(fcHex: 0x8B97A0)
+    /// 魚種名などの強調（銀青の淡色）。
+    static let accent = Color(fcHex: 0xBCD6E4)
+    /// 主アクション・バーの銀青（単色フラット。押せるもの・選択中だけに使う）。
+    static let action = Color(fcHex: 0x7FAEC9)
+    /// 注意（上限接近。意味固定の機能色）。
+    static let warn = Color(fcHex: 0xE8B34B)
+    /// 危険（上限到達・削除。意味固定の機能色）。
+    static let danger = Color(fcHex: 0xE05244)
+    /// 潮関連のみに使う静かな青緑（機能色）。
+    static let tide = Color(fcHex: 0x5E7E90)
 }
 
 /// 横バーの1行（分析画面用）。バーは単色フラット、装飾グラデーションなし
@@ -119,7 +122,7 @@ extension View {
         modifier(PhoneCard())
     }
 
-    /// List の行を深海テーマに寄せる（行の面色＋区切り色＋背景透過）。
+    /// List の行を「夜の海」テーマに寄せる（行の面色＋区切り色＋背景透過）。
     func phoneListRow() -> some View {
         self
             .listRowBackground(PhonePalette.surface)
