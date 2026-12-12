@@ -282,4 +282,139 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         )
         takeScreenshot(app, name: "watch-06-w1-limit-enabled")
     }
+
+    // MARK: - 魚種のその場新規作成（W1B / W3）
+
+    /// 魚種リスト末尾の「新規作成」行までスクロールしてタップする。
+    /// 行は候補（シード8種）の後ろにあるため、カルーセルリストを送る必要がある。
+    private func tapCreateSpeciesRow(_ app: XCUIApplication) {
+        let createRow = app.buttons["新規作成"]
+        XCTAssertTrue(createRow.waitForExistence(timeout: 10), "魚種リストに「新規作成」行がありません")
+        // リストの落ち着きを待つ（tapSpeciesRow と同じ作法）。
+        Thread.sleep(forTimeInterval: 1.5)
+        for _ in 0..<8 where !createRow.isHittable {
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        XCTAssertTrue(createRow.isHittable, "「新規作成」行までスクロールできませんでした")
+        createRow.tap()
+    }
+
+    /// 「新規作成」行から作成画面を開き、名前を入力して「作成」まで進める。
+    ///
+    /// 入力は watchOS 標準のテキスト入力に委ねる設計のため、フィールドを
+    /// タップしてシステムの入力 UI を出し、`typeText` で流し込む。
+    private func createSpeciesFromList(_ app: XCUIApplication, name: String, screenshot: String) {
+        tapCreateSpeciesRow(app)
+        let field = app.textFields["魚種名"]
+        if !field.waitForExistence(timeout: 5) {
+            // リスト行のタップ取りこぼし時は1回だけ再タップする。
+            tapCreateSpeciesRow(app)
+        }
+        XCTAssertTrue(field.waitForExistence(timeout: 10), "作成画面の入力欄が表示されませんでした")
+        takeScreenshot(app, name: screenshot)
+        field.tap()
+        field.typeText(name)
+        let createButton = app.buttons["作成"]
+        XCTAssertTrue(createButton.waitForExistence(timeout: 10), "「作成」ボタンが表示されませんでした")
+        // 入力が反映され、作成ボタンが有効になるまで待つ。
+        let enabledExpectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "enabled == true"), object: createButton)
+        XCTAssertEqual(
+            XCTWaiter().wait(for: [enabledExpectation], timeout: 10), .completed,
+            "「作成」ボタンが有効になりませんでした（入力が反映されていない可能性）"
+        )
+        createButton.tap()
+    }
+
+    /// 開始前の新規作成: W1B で作った魚種がそのまま本命になり、開始後の
+    /// 現在魚種にもなる。シードに無い名前（カンパチ）で実際に新規作成する
+    /// （「タイ」はシード投入済みのため重複経路の確認になってしまう）。
+    func test09CreateSpeciesBeforeStart() {
+        let app = launch(mode: "watchStart")
+        XCTAssertTrue(app.buttons["釣行スタート"].waitForExistence(timeout: 20))
+        // W1 の本命ボタン（ラベルは魚種名そのもの）をタップして W1B を開く。
+        let favoriteButton = app.buttons["start-species-button"]
+        XCTAssertTrue(favoriteButton.waitForExistence(timeout: 10), "W1 の本命ボタンが表示されませんでした")
+        favoriteButton.tap()
+        XCTAssertTrue(
+            app.staticTexts["本命魚種を選ぶ"].waitForExistence(timeout: 15),
+            "W1B（本命選択）が表示されませんでした"
+        )
+        createSpeciesFromList(app, name: "カンパチ", screenshot: "watch-13-w1b-create-species")
+        // W1 に戻り、本命がカンパチになっている。
+        XCTAssertTrue(favoriteButton.waitForExistence(timeout: 15), "作成後に W1 へ戻りませんでした")
+        XCTAssertTrue(
+            favoriteButton.label.contains("カンパチ"),
+            "本命がカンパチになっていません: \(favoriteButton.label)"
+        )
+        // 釣行スタート → W2 の現在魚種がカンパチ。
+        app.buttons["釣行スタート"].tap()
+        XCTAssertTrue(plusOneButton(app, total: 0).waitForExistence(timeout: 15), "W2 に遷移しませんでした")
+        XCTAssertTrue(
+            app.staticTexts["カンパチ"].waitForExistence(timeout: 10),
+            "W2 の現在魚種がカンパチではありません"
+        )
+    }
+
+    /// 釣行中の新規作成: W3 で作った魚種へそのまま切り替わり、続けて数えられる。
+    func test10CreateSpeciesDuringTrip() {
+        let app = launch(mode: "watchStart")
+        let startButton = app.buttons["釣行スタート"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 20))
+        startButton.tap()
+        XCTAssertTrue(plusOneButton(app, total: 0).waitForExistence(timeout: 15), "W2 に遷移しませんでした")
+        plusOneButton(app, total: 0).tap()
+        XCTAssertTrue(plusOneButton(app, total: 1).waitForExistence(timeout: 10))
+        // W3 を開いて新規作成する。
+        app.buttons["魚種"].tap()
+        XCTAssertTrue(
+            app.staticTexts["魚種を切替"].waitForExistence(timeout: 15),
+            "W3（魚種リスト）が表示されませんでした"
+        )
+        createSpeciesFromList(app, name: "ヒラメ", screenshot: "watch-12-w3-create-species")
+        // W2 に戻り、現在魚種がヒラメになっている。
+        XCTAssertTrue(plusOneButton(app, total: 1).waitForExistence(timeout: 15), "作成後に W2 へ戻りませんでした")
+        XCTAssertTrue(
+            app.staticTexts["ヒラメ"].waitForExistence(timeout: 10),
+            "W2 の現在魚種がヒラメではありません"
+        )
+        // ヒラメで +1 → 合計2匹になる。
+        plusOneButton(app, total: 1).tap()
+        XCTAssertTrue(
+            plusOneButton(app, total: 2).waitForExistence(timeout: 10),
+            "ヒラメで +1 しても合計2匹になりませんでした"
+        )
+    }
+
+    /// 既存魚種名での作成: 重複作成されず、既存の魚種がそのまま選ばれる。
+    func test11CreateExistingSpeciesSelectsIt() {
+        let app = launch(mode: "watchStart")
+        let startButton = app.buttons["釣行スタート"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 20))
+        startButton.tap()
+        XCTAssertTrue(plusOneButton(app, total: 0).waitForExistence(timeout: 15), "W2 に遷移しませんでした")
+        app.buttons["魚種"].tap()
+        XCTAssertTrue(
+            app.staticTexts["魚種を切替"].waitForExistence(timeout: 15),
+            "W3（魚種リスト）が表示されませんでした"
+        )
+        createSpeciesFromList(app, name: "アジ", screenshot: "watch-14-w3-create-existing")
+        // 既存のアジが選ばれて W2 に戻る。
+        XCTAssertTrue(plusOneButton(app, total: 0).waitForExistence(timeout: 15), "作成後に W2 へ戻りませんでした")
+        XCTAssertTrue(
+            app.staticTexts["アジ"].waitForExistence(timeout: 10),
+            "W2 の現在魚種がアジではありません"
+        )
+        // W3 を再度開き、アジの行が1つだけであることを確認する（重複作成なし）。
+        app.buttons["魚種"].tap()
+        XCTAssertTrue(
+            app.staticTexts["魚種を切替"].waitForExistence(timeout: 15),
+            "W3 が再表示されませんでした"
+        )
+        let ajiRows = app.buttons.containing(
+            NSPredicate(format: "label BEGINSWITH %@", "アジ")
+        )
+        XCTAssertEqual(ajiRows.count, 1, "アジの行が重複しています")
+    }
 }

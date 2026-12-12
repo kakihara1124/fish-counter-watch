@@ -19,6 +19,7 @@ final class WatchSessionModel {
     enum Screen {
         case start          // W1 釣行開始
         case startSpecies   // W1B 本命選択（全魚種リスト）
+        case createSpecies  // 魚種の新規作成（W1B / W3 のリストから遷移）
         case startField     // W1C フィールド選択（全フィールドリスト）
         case counter        // W2 カウンター
         case switchSpecies  // W3 魚種切替（全魚種リスト＋現在数）
@@ -28,6 +29,9 @@ final class WatchSessionModel {
 
     private let appModel: AppModel
     private var repository: TripRepository { appModel.repository }
+    /// 魚種の新規作成画面の遷移元リスト（.startSpecies / .switchSpecies）。
+    /// 作成画面から「戻る」先と、作成後の選択動作の分岐に使う。
+    private var speciesListOrigin: Screen = .startSpecies
     /// 開始時 GPS の取得（M7b）。開始はブロックせず、取れたら後追い保存する。
     private let locationProvider = WatchLocationProvider()
 
@@ -509,6 +513,52 @@ final class WatchSessionModel {
     /// フィールドリストから戻る（W1C → W1）。
     func backFromFieldList() {
         screen = .start
+    }
+
+    // MARK: - 魚種の新規作成（リストからその場で追加）
+
+    /// 魚種リスト（W1B / W3）から新規作成画面へ。遷移元を記録しておき、
+    /// キャンセル・作成後の戻り先と選択動作の分岐に使う。
+    func goToCreateSpecies() {
+        if screen == .startSpecies || screen == .switchSpecies {
+            speciesListOrigin = screen
+        }
+        screen = .createSpecies
+    }
+
+    /// 新規作成をやめて、遷移元のリストへ戻る。
+    func cancelCreateSpecies() {
+        screen = speciesListOrigin
+    }
+
+    /// 魚種を作成し、そのまま選択まで進める。
+    ///
+    /// 同名の有効な魚種が既にあれば、リポジトリが新規作成せず既存を返す
+    /// ため、ここではそのまま「既存を選んだ」動作になる。
+    /// 作成自体は全プランで可能（魚種マスタの編集はフリーでも可）。
+    /// ただしフリー釣行中で本命以外の魚種はプランでロックされるため、
+    /// その場合は選択せず一覧へ戻す（作成した魚種はロック行として
+    /// 一覧に出る。既存のロック行と同じ扱い）。
+    func createSpeciesAndSelect(name: String) {
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        let species: Species
+        do {
+            species = try repository.addSpecies(name: trimmed)
+        } catch {
+            // 作成できなければ遷移元のリストへ戻る（現場では再試行が最速）。
+            screen = speciesListOrigin
+            return
+        }
+        reloadCandidates()
+        if speciesListOrigin == .switchSpecies && isSpeciesLocked(species.id) {
+            screen = .switchSpecies
+            return
+        }
+        // chooseSpecies は現在の screen で分岐するため、先に遷移元の
+        // リストへ戻してから呼ぶ（開始前なら本命設定、釣行中なら切替）。
+        screen = speciesListOrigin
+        chooseSpecies(species.id)
     }
 
     // MARK: - W1: 釣行開始

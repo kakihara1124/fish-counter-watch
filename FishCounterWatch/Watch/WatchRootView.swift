@@ -46,6 +46,8 @@ struct WatchRootView: View {
             W1StartView(session: session)
         case .startSpecies:
             SpeciesListView(session: session, mode: .startSelection)
+        case .createSpecies:
+            SpeciesCreateView(session: session)
         case .startField:
             FieldListView(session: session)
         case .counter:

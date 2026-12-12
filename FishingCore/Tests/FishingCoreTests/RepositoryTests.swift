@@ -189,6 +189,23 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(try repository.speciesCandidates().count, 1)
     }
 
+    /// Watch で作った魚種が同期で iPhone に届くことの担保:
+    /// addSpecies が `.species` ペイロード（ID・名前が一致）を1件だけ発火する。
+    func testAddSpeciesEmitsSyncSnapshot() throws {
+        var payloads: [SyncPayload] = []
+        repository.onRecordChange = { payloads.append($0) }
+
+        let species = try repository.addSpecies(name: "タイ")
+
+        XCTAssertEqual(payloads.count, 1)
+        guard case .species(let dto) = try XCTUnwrap(payloads.first) else {
+            XCTFail("addSpecies が .species ペイロードを発火しませんでした: \(payloads)")
+            return
+        }
+        XCTAssertEqual(dto.id, species.id)
+        XCTAssertEqual(dto.name, "タイ")
+    }
+
     func testRenameSpeciesAppliesToHistoryByID() throws {
         let species = try repository.addSpecies(name: "タイ")
         let trip = try repository.startTrip()

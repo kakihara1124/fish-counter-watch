@@ -232,23 +232,25 @@ def main():
           })
 
     # ---- age rating declaration: answer every question NONE / false ----
-    # Known question attributes of ageRatingDeclarations. Only keys actually
-    # present in the GET response are patched (API schema drift safe).
-    # ageRatingOverride / ageRatingOverrideV2 are mutually exclusive (HTTP 409
-    # when both are set) and kidsAgeBand is not a content question: skip all.
-    SKIP_KEYS = {"ageRatingOverride", "ageRatingOverrideV2", "kidsAgeBand"}
+    # The current questionnaire requires ALL question attributes in one PATCH
+    # (verified 2026-12-12: partial PATCH -> 409 ATTRIBUTE.REQUIRED).
+    # Lists below match the keys the API actually returns for this app.
+    # Non-question keys are never sent: the override pair (mutually exclusive),
+    # kidsAgeBand, regional rating fields (grac/korea), developerAgeRatingInfoUrl.
     ENUM_QUESTIONS = [
-        "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated",
-        "horrorOrFearThemes", "matureOrSuggestiveThemes",
-        "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
-        "sexualContentGraphicAndNudity", "sexualContentOrNudity",
-        "violenceCartoonOrFantasy", "violenceRealistic",
+        "alcoholTobaccoOrDrugUseOrReferences", "contests",
+        "gamblingSimulated", "gunsOrOtherWeapons", "horrorOrFearThemes",
+        "matureOrSuggestiveThemes", "medicalOrTreatmentInformation",
+        "profanityOrCrudeHumor", "sexualContentGraphicAndNudity",
+        "sexualContentOrNudity", "violenceCartoonOrFantasy", "violenceRealistic",
         "violenceRealisticProlongedGraphicOrSadistic",
     ]
     BOOL_QUESTIONS = [
-        "gambling", "lootBoxes", "unrestrictedWebAccess", "advertising",
-        "healthOrWellnessTopics", "messagingAndChat", "parentalControls",
-        "userGeneratedContent", "usersCanInteract", "ageAssurance",
+        "advertising", "ageAssurance", "datingAndRelationships", "gambling",
+        "healthOrWellnessTopics", "lootBox", "messagingAndChat",
+        "parentalControls", "sharedLocation", "socialMedia",
+        "socialMediaAgeRestricted", "unrestrictedWebAccess",
+        "userGeneratedContent",
     ]
     st, ard = c.request("GET", f"/v1/appInfos/{info_id}/ageRatingDeclaration")
     if st == 200 and ard.get("data"):
@@ -256,25 +258,49 @@ def main():
         attrs = ard["data"].get("attributes") or {}
         new_attrs = {}
         for k in ENUM_QUESTIONS:
-            if k in attrs and k not in SKIP_KEYS:
+            if k in attrs:
                 new_attrs[k] = "NONE"
         for k in BOOL_QUESTIONS:
-            if k in attrs and k not in SKIP_KEYS:
+            if k in attrs:
                 new_attrs[k] = False
-        # any other non-null question keys returned by the API
-        for k, v in attrs.items():
-            if k in SKIP_KEYS or k in new_attrs or v is None:
-                continue
-            if isinstance(v, bool):
-                new_attrs[k] = False
-            elif isinstance(v, str):
-                new_attrs[k] = "NONE"
-        print(f"  ageRatingDeclaration id={ard_id}: answering {len(new_attrs)} questions NONE/false "
-              f"(present keys: {sorted(attrs.keys())})")
-        patch(c, "ageRatingDeclaration", f"/v1/ageRatingDeclarations/{ard_id}",
-              "ageRatingDeclarations", ard_id, attributes=new_attrs)
-    else:
-        report_errors("GET ageRatingDeclaration", st, ard)
+        print(f"  ageRatingDeclaration id={ard_id}: answering {len(new_attrs)} questions NONE/false")
+        # The API validates one problem at a time; adapt and retry:
+        # ATTRIBUTE.TYPE naming an attribute -> flip NONE <-> false for it.
+        # ATTRIBUTE.REQUIRED naming an attribute -> add it (default false,
+        # flipped later if the API says it expects a string).
+        import re
+        for attempt in range(12):
+            body = {"data": {"type": "ageRatingDeclarations", "id": ard_id, "attributes": new_attrs}}
+            st2, resp = c.request("PATCH", f"/v1/ageRatingDeclarations/{ard_id}", body=body)
+            if st2 == 200 and resp.get("data"):
+                print(f"  PATCHED ageRatingDeclaration (attempt {attempt + 1})")
+                break
+            adapted = False
+            for e in resp.get("errors") or []:
+                detail = e.get("detail") or ""
+                m = re.search(r"attribute '([A-Za-z0-9]+)'", detail)
+                if not m:
+                    continue
+                key = m.group(1)
+                if e.get("code") == "ENTITY_ERROR.ATTRIBUTE.TYPE":
+                    if isinstance(new_attrs.get(key), bool):
+                        new_attrs[key] = "NONE"
+                    elif isinstance(new_attrs.get(key), str):
+                        new_attrs[key] = False
+                    else:
+                        new_attrs[key] = False
+                    print(f"    adapt: {key} type flipped -> {new_attrs[key]!r}")
+                    adapted = True
+                elif e.get("code") == "ENTITY_ERROR.ATTRIBUTE.REQUIRED":
+                    if key not in new_attrs:
+                        new_attrs[key] = False
+                        print(f"    adapt: added required {key}=False")
+                        adapted = True
+            if not adapted:
+                report_errors("PATCH ageRatingDeclaration", st2, resp)
+                break
+        else:
+            failures.append("PATCH ageRatingDeclaration: adaptation did not converge")
 
     # ---- app store version (editable) localization ja ----
     versions, st, raw = c.get_all(f"/v1/apps/{app_id}/appStoreVersions",
