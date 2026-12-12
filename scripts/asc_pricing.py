@@ -190,16 +190,33 @@ def main():
             report_errors("pricePoints JPN free", ok_st, {"errors": [{"code": "NOT_FOUND",
                           "title": "no free price point", "detail": f"found {len(points)} points"}]})
         else:
-            body = {"data": {"type": "appPrices",
-                             "relationships": {
-                                 "appPriceSchedule": rel("appPriceSchedules", sched_id),
-                                 "appPricePoint": rel("appPricePoints", free_point["id"]),
-                                 "territory": rel("territories", BASE_TERRITORY)}}}
-            st, resp = c.request("POST", "/v1/appPrices", body=body)
-            if st in (200, 201) and resp.get("data"):
-                print(f"  CREATED appPrice: JPN free (customerPrice=0) id={resp['data']['id']}")
-            else:
-                report_errors("POST appPrice JPN free", st, resp)
+            # Probe candidate create paths with an intentionally incomplete
+            # body: a defined path answers with entity errors (409/422),
+            # an undefined path with a PATH/NOT_FOUND error.
+            probe_body = {"data": {"type": "appPrices", "attributes": {},
+                                   "relationships": {
+                                       "appPriceSchedule": rel("appPriceSchedules", sched_id),
+                                       "appPricePoint": rel("appPricePoints", free_point["id"]),
+                                       "territory": rel("territories", BASE_TERRITORY)}}}
+            created = False
+            for path in ("/v1/appPrices", "/v2/appPrices"):
+                st, resp = c.request("POST", path, body=probe_body)
+                if st in (200, 201) and resp.get("data"):
+                    print(f"  CREATED appPrice via {path}: JPN free (customerPrice=0) id={resp['data']['id']}")
+                    created = True
+                    break
+                errs = resp.get("errors") or [{}]
+                codes = ",".join(e.get("code") or "?" for e in errs)
+                print(f"  POST {path}: HTTP {st} codes={codes} detail={errs[0].get('detail')}")
+                if "PATH" not in codes and "NOT_FOUND" not in codes:
+                    # path exists but the body was rejected for another reason
+                    report_errors(f"POST appPrice via {path}", st, resp)
+                    created = True  # do not try further paths; error recorded
+                    break
+            if not created and not failures:
+                report_errors("POST appPrice (all candidate paths)", 404,
+                              {"errors": [{"code": "NOT_FOUND", "title": "no create path",
+                                           "detail": "neither /v1/appPrices nor /v2/appPrices accepted the create"}]})
     else:
         print("manual prices exist (skip price creation)")
 
@@ -218,7 +235,8 @@ def main():
         included = []
         rel_data = []
         for t in territories:
-            tmp_id = f"ta-{t['id']}"
+            # Inline creation requires local ids in the format '${local-id}'.
+            tmp_id = "${ta-" + t["id"] + "}"
             rel_data.append({"type": "territoryAvailabilities", "id": tmp_id})
             included.append({"type": "territoryAvailabilities", "id": tmp_id,
                              "attributes": {"available": True},
