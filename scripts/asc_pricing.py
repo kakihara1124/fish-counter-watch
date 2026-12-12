@@ -143,14 +143,18 @@ def main():
     print(f"App id={app_id}")
 
     # ---- price schedule / base territory / existing prices ----
-    st, sched = c.request("GET", f"/v1/apps/{app_id}/appPriceSchedule",
-                          params={"include": "baseTerritory,manualPrices"})
+    # NOTE: the singular relationship endpoint rejects unknown include values
+    # with a misleading 404, so fetch it plainly and read baseTerritory via
+    # its own relationship endpoint.
+    st, sched = c.request("GET", f"/v1/apps/{app_id}/appPriceSchedule")
     if st != 200 or not sched.get("data"):
         report_errors("GET appPriceSchedule", st, sched)
         return 1
     sched_id = sched["data"]["id"]
-    base_terr = ((sched["data"].get("relationships") or {}).get("baseTerritory") or {}).get("data") or {}
-    print(f"priceSchedule id={sched_id} baseTerritory={base_terr.get('id')}")
+    st_bt, bt = c.request("GET", f"/v1/appPriceSchedules/{sched_id}/baseTerritory")
+    base_terr_id = bt["data"]["id"] if (st_bt == 200 and bt.get("data")) else None
+    print(f"priceSchedule id={sched_id} baseTerritory={base_terr_id} (GET HTTP {st_bt})")
+    base_terr = {"id": base_terr_id} if base_terr_id else {}
 
     prices, pst, praw = c.get_all(f"/v1/appPriceSchedules/{sched_id}/manualPrices",
                                   params={"limit": 200, "include": "appPricePoint,territory"})
