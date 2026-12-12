@@ -21,26 +21,19 @@ import SwiftUI
 /// わずかに上へ寄る）。
 ///
 /// スクロールの目印（項目22、同日）: 「W1 がスクロールできることが
-/// 分かりづらかった」という感想を受け、内容が表示領域より高い場合だけ
-/// 画面下端に小さなシェブロンを出す（タップは妨げない・装飾のみ）。
-/// スクロール位置に連動した出し分けはしていない（既知の割り切り）。
+/// 分かりづらかった」という感想への対応として、内容が溢れる場合だけ
+/// 画面下端にシェブロンを出す案を試したが、watchOS では内容高さの
+/// 実測（PreferenceKey / onGeometryChange とも）が表示領域との比較に
+/// 使える精度で取れず、収まる条件でも目印が出てしまう誤検出を
+/// 解消できなかったため、目印は入れず感想として記録に留めた
+/// （real-device-feedback.md 項目22）。溢れる条件では末尾の要素が
+/// 画面下端で切れる見え方が、そのままスクロール可能性の手がかりになる。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
 
-    /// スクロール内容の実測高さ（目印の表示判定用）。
-    /// PreferenceKey を ScrollView 内の背景で測る方法は、watchOS では
-    /// 表示範囲に切り取られた高さが返り溢れを検出できなかったため、
-    /// 内容自身のフレームを onGeometryChange で測る。
-    @State private var contentHeight: CGFloat = 0
-
-    /// ScrollView 自体の表示領域の高さ。内容の minHeight と溢れ判定は
-    /// 画面全体ではなくこの実寸に対して行う（画面全体を基準にすると、
-    /// セーフエリア分だけ内容が常に溢れた扱いになり、収まる条件でも
-    /// 目印が出てしまうため）。
-    @State private var viewportHeight: CGFloat = 0
-
     var body: some View {
         let palette = session.palette
+        GeometryReader { proxy in
         ScrollView {
         VStack(spacing: 12) {
             // 本命魚種（ボタン1個。タップで全魚種リスト W1B を開く）
@@ -186,29 +179,8 @@ struct W1StartView: View {
         .frame(maxWidth: .infinity)
         // 収まるときは表示領域いっぱいに広げて中央集約し、
         // 溢れるときは内容の高さで伸びてスクロール対象になる。
-        .frame(minHeight: viewportHeight, alignment: .center)
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.height
-        } action: { _, newHeight in
-            contentHeight = newHeight
+        .frame(minHeight: proxy.size.height, alignment: .center)
         }
-        }
-        .onGeometryChange(for: CGFloat.self) { geometry in
-            geometry.size.height
-        } action: { _, newHeight in
-            viewportHeight = newHeight
-        }
-        // 内容が溢れているときだけ、下端に「下に続きがある」目印を出す
-        // （項目22）。タップは妨げない。
-        .overlay(alignment: .bottom) {
-            if viewportHeight > 0, contentHeight > viewportHeight + 0.5 {
-                Image(systemName: "chevron.down")
-                    .font(.system(size: 10, weight: .bold))
-                    .foregroundStyle(palette.textSub)
-                    .padding(.bottom, 2)
-                    .allowsHitTesting(false)
-                    .accessibilityHidden(true)
-            }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
