@@ -249,7 +249,7 @@ struct HomeView: View {
     }
 }
 
-/// 履歴一覧と共通の釣行行（日付・場所・総匹数・主な魚種）。
+/// 履歴一覧と共通の釣行行（日付・場所・総匹数・魚種（匹数順に最大3種＋ほか））。
 struct TripRowView: View {
     @Environment(PhoneModel.self) private var model
     let trip: Trip
@@ -286,10 +286,11 @@ struct TripRowView: View {
                         .font(.system(size: 11))
                         .foregroundStyle(PhonePalette.textSub)
                 }
-                if let top = model.topSpeciesName(for: trip) {
-                    Text(top)
+                if let summary = model.speciesSummary(for: trip) {
+                    Text(summary)
                         .font(.system(size: 11))
                         .foregroundStyle(PhonePalette.textSub)
+                        .lineLimit(1)
                 }
             }
             Image(systemName: "chevron.right")

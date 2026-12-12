@@ -4,6 +4,7 @@ import FishingCore
 /// 設定タブ。
 ///
 /// - 魚種マスタ（追加・改名・削除。改名は全記録に反映、削除しても履歴表示は残る）
+/// - フィールドマスタ（魚種マスタと同じ作り。並び順ピッカーなし＝登録順）
 /// - キープ上限アラート（既定は OFF。ON の場合だけ Watch 開始画面に表示）
 /// - サイズ単位 cm／inch、夜間モード（自動／ON／OFF）
 /// - プラン（現在のプラン表示・購入・復元・管理。判定は SubscriptionManager）
@@ -21,6 +22,11 @@ struct SettingsView: View {
     @State private var editingName = ""
     @State private var renameError: String?
     @State private var pendingDeleteSpeciesID: UUID?
+    @State private var newFieldName = ""
+    @State private var editingFieldID: UUID?
+    @State private var fieldEditingName = ""
+    @State private var fieldRenameError: String?
+    @State private var pendingDeleteFieldID: UUID?
     @State private var confirmDeleteAll = false
     @State private var deleteAllResultText: String?
     // 書き出しの共有行は JSON / CSV で別々に持つ（2026-12-11 実機
@@ -32,6 +38,7 @@ struct SettingsView: View {
     var body: some View {
         List {
             speciesSection
+            fieldSection
             limitSection
             displaySection
             planSection
@@ -143,6 +150,101 @@ struct SettingsView: View {
                     .foregroundStyle(PhonePalette.danger)
                     Button("キャンセル") {
                         pendingDeleteSpeciesID = nil
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                }
+            }
+        }
+        .phoneListRow()
+    }
+
+    // MARK: - フィールドマスタ
+
+    /// 魚種マスタと同じ作り（並び順ピッカーは付けない。表示は登録順）。
+    private var fieldSection: some View {
+        Section {
+            ForEach(model.fields, id: \.id) { field in
+                fieldRow(field)
+            }
+
+            HStack {
+                TextField("フィールド名を入力（例: 堤防）", text: $newFieldName)
+                Button("追加") {
+                    model.addField(name: newFieldName)
+                    newFieldName = ""
+                }
+                .disabled(newFieldName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                .foregroundStyle(PhonePalette.accent)
+            }
+            .phoneListRow()
+        } header: {
+            Text("フィールドマスタ").foregroundStyle(PhonePalette.textSub)
+        } footer: {
+            Text("名前の変更は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。Watchの開始画面で釣行ごとに選べます。")
+                .foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    @ViewBuilder
+    private func fieldRow(_ field: Field) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                if editingFieldID == field.id {
+                    TextField("フィールド名", text: $fieldEditingName)
+                        .textFieldStyle(.roundedBorder)
+                    Button("保存") {
+                        if model.renameField(id: field.id, to: fieldEditingName) {
+                            editingFieldID = nil
+                            fieldRenameError = nil
+                        } else {
+                            fieldRenameError = "同名のフィールドがあります"
+                        }
+                    }
+                    .foregroundStyle(PhonePalette.accent)
+                    Button("キャンセル") {
+                        editingFieldID = nil
+                        fieldRenameError = nil
+                    }
+                    .foregroundStyle(PhonePalette.textSub)
+                } else {
+                    Text(field.name)
+                        .font(.system(size: 14, weight: .semibold))
+                        .foregroundStyle(PhonePalette.text)
+                    Spacer()
+                    Button("編集") {
+                        editingFieldID = field.id
+                        fieldEditingName = field.name
+                        fieldRenameError = nil
+                        pendingDeleteFieldID = nil
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.accent)
+                    .buttonStyle(.plain)
+                    Button("削除") {
+                        pendingDeleteFieldID = (pendingDeleteFieldID == field.id) ? nil : field.id
+                        editingFieldID = nil
+                    }
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.danger)
+                    .buttonStyle(.plain)
+                }
+            }
+            if editingFieldID == field.id, let fieldRenameError {
+                Text(fieldRenameError)
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.danger)
+            }
+            if pendingDeleteFieldID == field.id {
+                HStack(spacing: 12) {
+                    Button("このフィールドを削除する") {
+                        model.deleteField(id: field.id)
+                        pendingDeleteFieldID = nil
+                    }
+                    .font(.system(size: 13, weight: .bold))
+                    .foregroundStyle(PhonePalette.danger)
+                    Button("キャンセル") {
+                        pendingDeleteFieldID = nil
                     }
                     .font(.system(size: 13))
                     .foregroundStyle(PhonePalette.textSub)
@@ -410,7 +512,7 @@ struct SettingsView: View {
 
             // 全データ削除（ページ内2段階確認。ダイアログは使わない）
             if confirmDeleteAll {
-                Text("釣行・ヒット・場所と、カスタム魚種を含む魚種マスタを全て削除します。Watch にも削除が同期されます。初回起動日とプラン（課金状態）は削除されません。この操作は取り消せません。Watchで釣行中の場合は、先にWatchで釣行を終了してください。")
+                Text("釣行・ヒット・場所と、カスタム魚種を含む魚種マスタ・フィールドマスタを全て削除します。Watch にも削除が同期されます。初回起動日とプラン（課金状態）は削除されません。この操作は取り消せません。Watchで釣行中の場合は、先にWatchで釣行を終了してください。")
                     .font(.system(size: 12))
                     .foregroundStyle(PhonePalette.danger)
                     .phoneListRow()
@@ -419,7 +521,7 @@ struct SettingsView: View {
                     // 失敗を成功表示にしない）。
                     let outcome = model.deleteAllData()
                     if let result = outcome.result {
-                        deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件）。"
+                        deleteAllResultText = "削除しました（釣行 \(result.tripCount) 件・ヒット \(result.hitCount) 件・場所 \(result.placeCount) 件・魚種 \(result.speciesCount) 件・フィールド \(result.fieldCount) 件）。"
                     } else {
                         deleteAllResultText = "削除に失敗しました。もう一度お試しください。"
                     }

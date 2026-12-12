@@ -74,6 +74,7 @@ final class AppModel {
         setupSettingsDelivery()
 
         revisePresetSpeciesIfNeeded()
+        seedFieldPresetsIfNeeded()
 
         #if DEBUG
         // UI テスト専用のシード（起動引数があるときだけ動く。本番には含まれない）。
@@ -164,6 +165,27 @@ final class AppModel {
         // 失敗時に立てると二度と再実行されずプリセットが残り続ける）。
         do {
             _ = try repository.reviseJapanPresets()
+            UserDefaults.standard.set(true, forKey: key)
+        } catch {
+            // 次回起動時に再試行する。
+        }
+        #endif
+    }
+
+    /// フィールドプリセット（堤防・船・磯・管理釣り場）の初回投入
+    /// （2026-12-12 実機フィードバック第3ラウンド）。
+    ///
+    /// `revisePresetSpeciesIfNeeded()` と同じ作り: iPhone 側でのみ一度だけ
+    /// `seedFieldPresets()` を実行し、フラグは成功したときだけ立てる。
+    /// seed 側は同名フィールドがあれば再投入しないため、ユーザーが
+    /// 自分で同名を追加済みでも二重にならず、削除済みプリセットも
+    /// 復活しない。
+    private func seedFieldPresetsIfNeeded() {
+        #if os(iOS)
+        let key = "migration.fieldPresets.v1"
+        guard !UserDefaults.standard.bool(forKey: key) else { return }
+        do {
+            _ = try repository.seedFieldPresets()
             UserDefaults.standard.set(true, forKey: key)
         } catch {
             // 次回起動時に再試行する。
