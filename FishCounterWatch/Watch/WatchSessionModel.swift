@@ -19,6 +19,7 @@ final class WatchSessionModel {
     enum Screen {
         case start          // W1 釣行開始
         case startSpecies   // W1B 本命選択（全魚種リスト）
+        case startField     // W1C フィールド選択（全フィールドリスト）
         case counter        // W2 カウンター
         case switchSpecies  // W3 魚種切替（全魚種リスト＋現在数）
         case finish         // W4 終了確認
@@ -34,6 +35,10 @@ final class WatchSessionModel {
     private(set) var screen: Screen = .start
     /// 選択候補に出せる魚種（論理削除済みを除く）。
     private(set) var candidates: [Species] = []
+    /// 選択候補に出せるフィールド（論理削除済みを除く、sortOrder 昇順）。
+    private(set) var fieldCandidates: [Field] = []
+    /// フィールド ID → 表示名のキャッシュ（削除済みフィールドの名前も解決する）。
+    private(set) var fieldNames: [UUID: String] = [:]
     /// 進行中の釣行。nil は「釣行していない」。
     private(set) var trip: Trip?
     /// 現在の釣行の Hit（論理削除済みを含む。集計は Domain 層が有効分だけ数える）。
@@ -48,6 +53,9 @@ final class WatchSessionModel {
     // W1 の入力状態
     /// 本命魚種（開始時に選ばれている魚種）。
     var selectedSpeciesID: UUID?
+    /// 選択中のフィールド（開始時に選ばれているフィールド）。
+    /// 既定は前回使用したフィールド、無ければ候補の先頭。
+    var selectedFieldID: UUID?
     /// W1 に上限行そのものを出すか。iPhone 設定 ON の場合だけ表示する
     /// （2026-12-10 の変更）。釣行ごとの ON/OFF とは別に保持する。
     private(set) var limitRowPresentation: KeepLimitStartRowPresentation = .hidden
@@ -153,6 +161,13 @@ final class WatchSessionModel {
         return (try? repository.speciesName(id: id)) ?? "不明"
     }
 
+    /// フィールド ID から表示名を引く（削除済みでも解決できる）。
+    func fieldName(for id: UUID?) -> String {
+        guard let id else { return "—" }
+        if let cached = fieldNames[id] { return cached }
+        return (try? repository.fieldName(id: id)) ?? "不明"
+    }
+
     // MARK: - 起動・復元
 
     /// 起動時の初期化。候補の読み込みと、進行中 Trip の復元を行う。
@@ -167,6 +182,7 @@ final class WatchSessionModel {
             }
         }
         reloadCandidates()
+        reloadFields()
         restoreActiveTrip()
         refreshCumulativeCounts()
         applyStartDefaults()
@@ -174,6 +190,7 @@ final class WatchSessionModel {
         if selectedSpeciesID == nil {
             selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
         }
+        resolveSelectedField()
         if trip != nil {
             screen = .counter
         }
@@ -245,7 +262,9 @@ final class WatchSessionModel {
     /// - コンプリケーションスナップショットを再書する
     func handleRemoteChangeApplied() {
         reloadCandidates()
+        reloadFields()
         cleanUpStaleWatchKeys()
+        resolveSelectedField()
         refreshCumulativeCounts()
         if let active = try? repository.activeTrip() {
             if trip?.id != active.id {
@@ -253,7 +272,7 @@ final class WatchSessionModel {
             }
             trip = active
             reloadTripData()
-            if screen == .start || screen == .startSpecies {
+            if screen == .start || screen == .startSpecies || screen == .startField {
                 screen = .counter
             }
         } else if trip != nil {
@@ -287,6 +306,14 @@ final class WatchSessionModel {
             defaults.removeObject(forKey: "watch.lastSpeciesID")
             if selectedSpeciesID == id {
                 selectedSpeciesID = nil
+            }
+        }
+        if let id = lastUsedFieldID(),
+           let field = try? repository.field(id: id),
+           field.isLogicallyDeleted {
+            defaults.removeObject(forKey: "watch.lastFieldID")
+            if selectedFieldID == id {
+                selectedFieldID = nil
             }
         }
         let planPrefix = "watch.tripPlan."
@@ -362,6 +389,43 @@ final class WatchSessionModel {
         rebuildNameCache()
     }
 
+    private func reloadFields() {
+        fieldCandidates = (try? repository.fields()) ?? []
+        rebuildFieldNameCache()
+    }
+
+    /// 選択中フィールドの解決: 候補に残っていれば維持し、無ければ
+    /// 前回使用したフィールド（候補に残っている場合）、それも無ければ
+    /// 候補の先頭にする。候補が0件なら nil（フィールドなしで開始できる）。
+    private func resolveSelectedField() {
+        if let id = selectedFieldID,
+           fieldCandidates.contains(where: { $0.id == id }) {
+            return
+        }
+        if let id = lastUsedFieldID(),
+           fieldCandidates.contains(where: { $0.id == id }) {
+            selectedFieldID = id
+            return
+        }
+        selectedFieldID = fieldCandidates.first?.id
+    }
+
+    private func rebuildFieldNameCache() {
+        var map: [UUID: String] = [:]
+        for field in fieldCandidates {
+            map[field.id] = field.name
+        }
+        if let selected = selectedFieldID, map[selected] == nil,
+           let resolved = try? repository.fieldName(id: selected) {
+            map[selected] = resolved
+        }
+        if let tripField = trip?.fieldID, map[tripField] == nil,
+           let resolved = try? repository.fieldName(id: tripField) {
+            map[tripField] = resolved
+        }
+        fieldNames = map
+    }
+
     private func reloadTripData() {
         defer {
             // W0 コンプリケーションの表示値スナップショットを最新化する
@@ -376,6 +440,7 @@ final class WatchSessionModel {
         hits = (try? repository.hits(tripID: trip.id)) ?? []
         currentSpeciesID = try? repository.currentSpeciesID(forTrip: trip.id)
         rebuildNameCache()
+        rebuildFieldNameCache()
     }
 
     private func refreshCumulativeCounts() {
@@ -412,6 +477,12 @@ final class WatchSessionModel {
         screen = .startSpecies
     }
 
+    func goToStartField() {
+        reloadFields()
+        resolveSelectedField()
+        screen = .startField
+    }
+
     func goToSwitchSpecies() {
         reloadCandidates()
         screen = .switchSpecies
@@ -428,6 +499,11 @@ final class WatchSessionModel {
     /// 魚種リストから戻る（W1B → W1、W3 → W2）。
     func backFromSpeciesList() {
         screen = (screen == .startSpecies) ? .start : .counter
+    }
+
+    /// フィールドリストから戻る（W1C → W1）。
+    func backFromFieldList() {
+        screen = .start
     }
 
     // MARK: - W1: 釣行開始
@@ -491,12 +567,21 @@ final class WatchSessionModel {
         UserDefaults.standard.set(true, forKey: "watch.locationExplained")
     }
 
-    /// 実際の開始処理。種別は前回使った種別を引き継ぐ（初回のみ船。
-    /// レビュー 中-2）。変更は iPhone の履歴詳細から従来どおり可能。
+    /// 実際の開始処理。種別は「選択フィールドの kind（あれば）→ 無ければ
+    /// 前回使った種別を引き継ぐ（初回のみ船。レビュー 中-2）」で決める。
+    /// 変更は iPhone の履歴詳細から従来どおり可能。
     private func performStartTrip() {
         guard let speciesID = selectedSpeciesID else { return }
         UserDefaults.standard.set(limitValue, forKey: "watch.lastLimitValue")
-        let kind = TripStartDefaults.defaultKind(lastUsed: lastUsedKind())
+        // 選択中フィールド（削除済みでないものだけを開始に使う）。
+        var selectedField: Field?
+        if let fieldID = selectedFieldID,
+           let field = try? repository.field(id: fieldID),
+           !field.isLogicallyDeleted {
+            selectedField = field
+        }
+        let kind = selectedField?.kind
+            ?? TripStartDefaults.defaultKind(lastUsed: lastUsedKind())
         do {
             let newTrip = try repository.startTrip(
                 kind: kind,
@@ -505,7 +590,8 @@ final class WatchSessionModel {
                     tripEnabled: limitEnabled,
                     value: limitValue
                 ),
-                currentSpeciesID: speciesID
+                currentSpeciesID: speciesID,
+                fieldID: selectedField?.id
             )
             trip = newTrip
             // 適用プランを開始時点で固定する（釣行中の変更は次回から。§3.3）。
@@ -514,6 +600,11 @@ final class WatchSessionModel {
             hits = []
             currentSpeciesID = speciesID
             saveLastUsedSpecies(speciesID)
+            if let field = selectedField {
+                saveLastUsedField(field.id)
+            }
+            // フィールドの kind があればそれが kind になっているため、
+            // そのまま前回種別として保存される（従来経路でも保存は同じ）。
             saveLastUsedKind(kind)
             rebuildNameCache()
             screen = .counter
@@ -563,6 +654,16 @@ final class WatchSessionModel {
         default:
             break
         }
+    }
+
+    // MARK: - W1C: フィールドの選択（振動はさせない）
+
+    /// フィールドリストで選ぶ（chooseSpecies の startSelection と同じ作り）。
+    /// 実際の「前回使用」保存は開始時（performStartTrip）に行う。
+    func chooseField(_ id: UUID) {
+        guard screen == .startField else { return }
+        selectedFieldID = id
+        screen = .start
     }
 
     // MARK: - プラン制限（W3 の魚種ロック）
@@ -627,12 +728,30 @@ final class WatchSessionModel {
         }
     }
 
-    /// 直近のキープ中 Hit をリリースにする（上限 ON の釣行のみ表示される操作）。
-    /// 総数は変わらず、キープ数だけが減る。振動はさせない。
-    func release() {
-        guard let trip else { return }
-        _ = try? repository.releaseMostRecentKeptHit(tripID: trip.id)
+    /// リリースとして +1: その場で放流した魚を数える操作。
+    ///
+    /// 現在魚種の Hit を `isKept = false` で追加する。総数は +1 されるが
+    /// キープ数は増えない（上限到達の分岐は入らない）。常時表示の
+    /// リリースボタンの動作（2026-12-12 仕様変更で、旧「直近のキープ中
+    /// Hit をリリースに切り替える」操作から一本化した）。
+    ///
+    /// 振動は +1 系に合わせる: 通常は登録振動、魚種ごとの10匹節目に
+    /// 達したら節目振動＋一瞬表示（`addOne` と同じ判定）。
+    func addRelease() {
+        guard let trip, let speciesID = currentSpeciesID else { return }
+        do {
+            _ = try repository.addHit(
+                tripID: trip.id, speciesID: speciesID, isKept: false, origin: .watch)
+        } catch {
+            return
+        }
         reloadTripData()
+        if Milestone.isMilestone(speciesCount: currentCount) {
+            Haptics.milestone()
+            flash("\(name(for: speciesID)) \(currentCount)匹 到達！")
+        } else {
+            Haptics.countRegistered()
+        }
     }
 
     // MARK: - W5: 上限アラート
@@ -666,6 +785,8 @@ final class WatchSessionModel {
         showLimitAlert = false
         flashMessage = nil
         selectedSpeciesID = lastUsedSpeciesID() ?? orderedCandidates.first?.id
+        reloadFields()
+        resolveSelectedField()
         // 次回の W1 は、前回の釣行だけの編集を持ち越さず配信設定の初期値で開く。
         applyStartDefaults(force: true)
         screen = .start
@@ -692,6 +813,14 @@ final class WatchSessionModel {
 
     private func saveLastUsedSpecies(_ id: UUID) {
         UserDefaults.standard.set(id.uuidString, forKey: "watch.lastSpeciesID")
+    }
+
+    private func lastUsedFieldID() -> UUID? {
+        UserDefaults.standard.string(forKey: "watch.lastFieldID").flatMap(UUID.init(uuidString:))
+    }
+
+    private func saveLastUsedField(_ id: UUID) {
+        UserDefaults.standard.set(id.uuidString, forKey: "watch.lastFieldID")
     }
 
     private func lastUsedKind() -> TripKind? {

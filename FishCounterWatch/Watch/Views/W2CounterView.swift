@@ -9,7 +9,10 @@ import SwiftUI
 ///   2026-12-10 は放射グラデーションで「溶け込ませて」いたが、
 ///   2026-12-12 の E案（光らせない）で単色に発展させた。見ないで
 ///   押せることが最優先
-/// - リリースボタンはキープ上限 ON の釣行でのみ出す（決定事項B）
+/// - リリースボタンは常時出す（上限の有無に依存しない）。押すと
+///   「リリースとして +1」され、総数は増えるがキープ数は増えない
+///   （2026-12-12 仕様変更。進捗バー・上限ラベル・W5 は従来どおり
+///   上限あり釣行のみ）
 /// - W5（上限アラート）はこの画面の上に重ねる
 struct W2CounterView: View {
     var session: WatchSessionModel
@@ -90,15 +93,13 @@ struct W2CounterView: View {
                     .padding(.vertical, 3)
                 }
 
-                // 下段ボタン（戻す／リリース／魚種／終了）
+                // 下段ボタン（戻す／リリース／魚種／終了。常時4ボタン）
                 HStack(spacing: 6) {
                     barButton("戻す", fill: palette.undoFill, text: palette.warn, palette: palette) {
                         session.undo()
                     }
-                    if session.hasLimit {
-                        barButton("リリース", fill: palette.pillFill, text: palette.pillText, palette: palette) {
-                            session.release()
-                        }
+                    barButton("リリース", fill: palette.pillFill, text: palette.pillText, palette: palette) {
+                        session.addRelease()
                     }
                     barButton("魚種", fill: palette.pillFill, text: palette.pillText, palette: palette) {
                         session.goToSwitchSpecies()
@@ -152,17 +153,15 @@ struct W2CounterView: View {
     ) -> some View {
         Button(action: action) {
             Text(label)
-                // 4ボタン時（上限あり釣行）は幅が狭く、「リリース」が縦に
+                // 下段は常時4ボタンで幅が狭く、「リリース」が縦に
                 // 折り返す崩れがあった。意味・配置は変えず、1行固定＋
-                // 最小縮小＋ボタン数に応じた文字サイズで実寸でも破綻させない。
-                // 最小縮小率は4ボタン時のみ 0.6 まで許す（レビュー 中-2
-                // 対応: 41mm の静的概算では 0.7 直前まで縮む計算のため、
-                // 切り捨て側ではなく縮小側へ安全マージンを取る。3ボタン時は
-                // 従来どおり 0.7 で見た目を変えない。実測は CI 復旧後の
-                // screenshots で確認する）。
-                .font(.system(size: session.hasLimit ? 11.5 : 13, weight: .bold))
+                // 最小縮小で実寸でも破綻させない。最小縮小率は 0.6 まで
+                // 許す（レビュー 中-2 対応: 41mm の静的概算では 0.7 直前
+                // まで縮む計算のため、切り捨て側ではなく縮小側へ安全
+                // マージンを取る。実測は CI 復旧後の screenshots で確認する）。
+                .font(.system(size: 11.5, weight: .bold))
                 .lineLimit(1)
-                .minimumScaleFactor(session.hasLimit ? 0.6 : 0.7)
+                .minimumScaleFactor(0.6)
                 .allowsTightening(true)
                 .foregroundStyle(text)
                 .frame(maxWidth: .infinity)

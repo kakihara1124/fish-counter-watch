@@ -76,7 +76,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "W2（合計8匹）が表示されませんでした"
         )
         XCTAssertFalse(app.staticTexts["上限OFF"].exists, "上限なし釣行の W2 に上限OFFが出ています")
-        XCTAssertFalse(app.buttons["リリース"].exists, "上限なし釣行の W2 にリリースが出ています")
+        XCTAssertTrue(app.buttons["リリース"].exists, "上限なし釣行の W2 にもリリース（常時表示）が出ていません")
         takeScreenshot(app, name: "watch-02-w2-counter")
     }
 
