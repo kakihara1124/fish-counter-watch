@@ -238,14 +238,26 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(icon.exists, "ホーム画面にアプリアイコンが見つかりません")
     }
 
+    /// 共有シートが開いたかを、アクティビティ一覧の要素で判定する。
+    private func waitForShareSheet(_ app: XCUIApplication, timeoutLoops: Int = 20) -> Bool {
+        for _ in 0..<timeoutLoops {
+            if app.buttons["コピー"].exists
+                || app.buttons["画像を保存"].exists
+                || app.cells["コピー"].exists
+                || app.sheets.firstMatch.exists {
+                return true
+            }
+            Thread.sleep(forTimeInterval: 0.5)
+        }
+        return false
+    }
+
     /// 釣行詳細の共有レポート導線（実機フィードバック: 「レポート画像を
-    /// 作成」を押しても反応がない、の再現確認）。
+    /// 作成」を押しても反応がない）。
     ///
-    /// 2段階導線の両方を実際に押す:
-    /// 1. 「レポート画像を作成」→ ImageRenderer で画像が生成され、
-    ///    「レポート画像を共有」行が出現すること。
-    /// 2. 「レポート画像を共有」→ システム共有シートが開くこと。
-    /// 各段階で撮影し、どこで止まるかを証跡として残す。
+    /// 修正前は「作成→共有行が増える」2段階で、作成を押しても画面が
+    /// 変わらず無反応に見えた。修正後は1ボタン「レポート画像を共有」を
+    /// 押すと、その場で共有シートが開くことを確認する。
     func test10HistoryDetailShareFlow() {
         let app = launchSeeded()
         app.buttons["履歴"].tap()
@@ -264,33 +276,46 @@ final class FishCounterWatchUITests: XCTestCase {
         }
         XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
 
-        let createButton = app.buttons["レポート画像を作成"]
-        for _ in 0..<6 where !createButton.exists {
+        let shareButton = app.buttons["レポート画像を共有"]
+        for _ in 0..<6 where !shareButton.exists {
             app.swipeUp()
         }
-        XCTAssertTrue(createButton.waitForExistence(timeout: 10), "レポート画像を作成ボタンが見つかりません")
-        takeScreenshot(app, name: "ios-17-share-before-create")
-        createButton.tap()
-
-        let shareButton = app.buttons["レポート画像を共有"]
-        let created = shareButton.waitForExistence(timeout: 10)
-        takeScreenshot(app, name: "ios-18-share-after-create")
-        XCTAssertTrue(created, "作成を押しても「レポート画像を共有」が出ませんでした（画像生成が nil の可能性）")
-
+        XCTAssertTrue(shareButton.waitForExistence(timeout: 10), "レポート画像を共有ボタンが見つかりません")
+        takeScreenshot(app, name: "ios-17-share-section")
         shareButton.tap()
-        // 共有シートはアクティビティ一覧（コピー / 画像を保存 等）か
-        // シート要素の出現で判定する。
-        var sheetShown = false
-        for _ in 0..<20 where !sheetShown {
-            sheetShown = app.buttons["コピー"].exists
-                || app.buttons["画像を保存"].exists
-                || app.cells["コピー"].exists
-                || app.sheets.firstMatch.exists
-            if !sheetShown {
-                Thread.sleep(forTimeInterval: 0.5)
-            }
-        }
-        takeScreenshot(app, name: "ios-19-share-sheet")
+        let sheetShown = waitForShareSheet(app)
+        takeScreenshot(app, name: "ios-18-share-sheet-direct")
         XCTAssertTrue(sheetShown, "共有ボタンを押しても共有シートが開きませんでした")
+    }
+
+    /// 設定の JSON 書き出し（レポート共有と同型の「押しても反応ない」
+    /// 症状がないことの確認）。書き出しを押すと共有シートが開き、
+    /// 閉じた後に再共有用の「JSONを共有」行も残ること。
+    func test11SettingsJSONExportShare() {
+        let app = launchSeeded()
+        app.buttons["設定"].tap()
+        XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
+        let exportButton = app.buttons["全データを書き出す（JSON）"]
+        for _ in 0..<15 where !exportButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(exportButton.waitForExistence(timeout: 10), "JSON書き出しボタンが見つかりません")
+        exportButton.tap()
+        let sheetShown = waitForShareSheet(app)
+        takeScreenshot(app, name: "ios-20-json-export-sheet")
+        XCTAssertTrue(sheetShown, "JSON書き出しを押しても共有シートが開きませんでした")
+        // シートを閉じて、再共有の行があることを確認する。
+        let closeButton = app.buttons["閉じる"]
+        if closeButton.exists {
+            closeButton.tap()
+        } else {
+            app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.05)).tap()
+        }
+        let shareRow = app.buttons["JSONを共有"]
+        for _ in 0..<4 where !shareRow.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(shareRow.waitForExistence(timeout: 10), "JSONを共有の行が表示されませんでした")
+        takeScreenshot(app, name: "ios-21-json-share-row")
     }
 }

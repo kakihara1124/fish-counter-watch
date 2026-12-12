@@ -26,7 +26,11 @@ struct TripDetailView: View {
     @State private var pendingDeleteHitID: UUID?
     @State private var sizeEditHitID: UUID?
     @State private var confirmDeleteTrip = false
-    @State private var shareImage: UIImage?
+    // 共有は「作成→行が増える」2段階だと、押しても何も起きないように
+    // 見える（2026-12-12 実機フィードバック）。1ボタンで画像化して
+    // そのまま共有シートを開き、失敗時はメッセージを出す。
+    @State private var sharePayload: ShareImagePayload?
+    @State private var shareFailed = false
 
     // 釣行カルテ（潮汐グラフ）の読み込み状態（2026-12-11 項目2）。
     private enum TideLoadState: Equatable {
@@ -73,6 +77,9 @@ struct TripDetailView: View {
                let hit = model.validHits(for: tripID).first(where: { $0.id == hitID }) {
                 SizeEditView(hit: hit)
             }
+        }
+        .sheet(item: $sharePayload) { payload in
+            ActivityShareSheet(items: [payload.image])
         }
     }
 
@@ -216,25 +223,27 @@ struct TripDetailView: View {
             ShareReportCard(report: report)
                 .phoneListRow()
 
-            Button("レポート画像を作成") {
+            Button("レポート画像を共有") {
                 let renderer = ImageRenderer(
                     content: ShareReportCard(report: report).frame(width: 340)
                 )
                 renderer.scale = 3
-                shareImage = renderer.uiImage
+                if let image = renderer.uiImage {
+                    shareFailed = false
+                    sharePayload = ShareImagePayload(image: image)
+                } else {
+                    // 無反応に見える経路を作らない: 失敗は必ず表示する。
+                    shareFailed = true
+                }
             }
             .foregroundStyle(PhonePalette.accent)
             .phoneListRow()
 
-            if let shareImage {
-                ShareLink(
-                    item: Image(uiImage: shareImage),
-                    preview: SharePreview("釣果レポート", image: Image(uiImage: shareImage))
-                ) {
-                    Text("レポート画像を共有")
-                }
-                .foregroundStyle(PhonePalette.accent)
-                .phoneListRow()
+            if shareFailed {
+                Text("レポート画像を作成できませんでした。もう一度お試しください。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.danger)
+                    .phoneListRow()
             }
         } header: {
             Text("釣果の共有").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
@@ -951,6 +960,31 @@ struct SizeEditView: View {
         model.setHitSize(hit.id, sizeCm: SizeConversion.cmValue(fromDisplay: value, unit: sizeUnit))
         dismiss()
     }
+}
+
+/// 共有シートへ渡す画像（`sheet(item:)` 用）。
+struct ShareImagePayload: Identifiable {
+    let id = UUID()
+    let image: UIImage
+}
+
+/// 共有シートへ渡すファイル（`sheet(item:)` 用。設定の書き出しで使う）。
+struct ShareFilePayload: Identifiable {
+    let id = UUID()
+    let url: URL
+}
+
+/// システム共有シート（UIActivityViewController）の SwiftUI ラッパー。
+/// 「押したらその場でシートが開く」ことを保証するために使う
+/// （ShareLink の行が後から増える形は、無反応に見えるため使わない）。
+struct ActivityShareSheet: UIViewControllerRepresentable {
+    let items: [Any]
+
+    func makeUIViewController(context: Context) -> UIActivityViewController {
+        UIActivityViewController(activityItems: items, applicationActivities: nil)
+    }
+
+    func updateUIViewController(_ controller: UIActivityViewController, context: Context) {}
 }
 
 /// 釣果共有レポートのカード（詳細画面のプレビュー＝そのまま画像化する元）。

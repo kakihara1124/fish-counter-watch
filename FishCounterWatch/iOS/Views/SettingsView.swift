@@ -34,6 +34,11 @@ struct SettingsView: View {
     // 押すともう片方の共有行の表記まで変わって見えた）。
     @State private var jsonExportURL: URL?
     @State private var csvExportURL: URL?
+    // 書き出しは成功したらその場で共有シートを開く（行が増えるだけだと
+    // 無反応に見える。2026-12-12 実機フィードバックの共有導線と同方針）。
+    // 失敗時は exportFailed でメッセージを出す。
+    @State private var shareFilePayload: ShareFilePayload?
+    @State private var exportFailed = false
 
     var body: some View {
         List {
@@ -49,6 +54,9 @@ struct SettingsView: View {
         .background(PhonePalette.bg)
         .navigationTitle("設定")
         .onAppear { model.reload() }
+        .sheet(item: $shareFilePayload) { payload in
+            ActivityShareSheet(items: [payload.url])
+        }
     }
 
     // MARK: - 魚種マスタ
@@ -480,9 +488,14 @@ struct SettingsView: View {
 
             // 全データ書き出し（JSON。全プラン可）
             Button("全データを書き出す（JSON）") {
-                if let data = model.exportJSONData() {
-                    jsonExportURL = Self.writeExportFile(
-                        data: data, name: "fish-counter-export.json")
+                if let data = model.exportJSONData(),
+                   let url = Self.writeExportFile(
+                       data: data, name: "fish-counter-export.json") {
+                    jsonExportURL = url
+                    exportFailed = false
+                    shareFilePayload = ShareFilePayload(url: url)
+                } else {
+                    exportFailed = true
                 }
             }
             .foregroundStyle(PhonePalette.accent)
@@ -500,9 +513,14 @@ struct SettingsView: View {
             // PhoneModel.exportCSVString が FeatureGate で守る）
             if FeatureGate.canExportCSV(plan: model.entitlement.plan) {
                 Button("CSVで書き出す") {
-                    if let csv = model.exportCSVString() {
-                        csvExportURL = Self.writeExportFile(
-                            data: Data(csv.utf8), name: "fish-counter-export.csv")
+                    if let csv = model.exportCSVString(),
+                       let url = Self.writeExportFile(
+                           data: Data(csv.utf8), name: "fish-counter-export.csv") {
+                        csvExportURL = url
+                        exportFailed = false
+                        shareFilePayload = ShareFilePayload(url: url)
+                    } else {
+                        exportFailed = true
                     }
                 }
                 .foregroundStyle(PhonePalette.accent)
@@ -524,6 +542,13 @@ struct SettingsView: View {
                 }
                 .foregroundStyle(PhonePalette.accent)
                 .phoneListRow()
+            }
+
+            if exportFailed {
+                Text("書き出しに失敗しました。もう一度お試しください。")
+                    .font(.system(size: 12))
+                    .foregroundStyle(PhonePalette.danger)
+                    .phoneListRow()
             }
 
             // 全データ削除（ページ内2段階確認。ダイアログは使わない）
