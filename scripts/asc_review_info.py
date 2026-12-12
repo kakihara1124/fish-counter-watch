@@ -336,6 +336,18 @@ def main():
                 print(f"    review screenshot: {json.dumps(shot['data'].get('attributes', {}), ensure_ascii=False)}")
             else:
                 print(f"    review screenshot: NONE (GET HTTP {st_s})")
+            # Existence probe for the rumored review-submission resource
+            # (read-only GET; 404 means the resource does not exist).
+            st_x, _resp_x = c.request("GET", "/v1/subscriptionAppStoreReviewSubmissions",
+                                      params={"limit": 1})
+            print(f"    probe GET /v1/subscriptionAppStoreReviewSubmissions: HTTP {st_x}")
+            # Subscription versions (the reviewable unit in API 4.4.1+).
+            vers, vst, _ = c.get_all(f"/v1/subscriptions/{s['id']}/versions",
+                                     params={"limit": 10})
+            print(f"    subscription versions: {len(vers)} (GET HTTP {vst})")
+            for ver in vers:
+                print(f"      version id={ver['id']} "
+                      f"attrs={json.dumps(ver.get('attributes', {}), ensure_ascii=False)}")
             # State recompute nudge: subscription state is known to be
             # recomputed on a subscription-level edit, not eagerly after
             # related resources (prices/availability/screenshot) are added.
