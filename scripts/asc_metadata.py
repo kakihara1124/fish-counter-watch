@@ -231,19 +231,46 @@ def main():
               "secondaryCategory": {"data": {"type": "appCategories", "id": "UTILITIES"}},
           })
 
-    # ---- age rating declaration: all items NONE / false ----
+    # ---- age rating declaration: answer every question NONE / false ----
+    # Known question attributes of ageRatingDeclarations. Only keys actually
+    # present in the GET response are patched (API schema drift safe).
+    # ageRatingOverride / ageRatingOverrideV2 are mutually exclusive (HTTP 409
+    # when both are set) and kidsAgeBand is not a content question: skip all.
+    SKIP_KEYS = {"ageRatingOverride", "ageRatingOverrideV2", "kidsAgeBand"}
+    ENUM_QUESTIONS = [
+        "alcoholTobaccoOrDrugUseOrReferences", "contests", "gamblingSimulated",
+        "horrorOrFearThemes", "matureOrSuggestiveThemes",
+        "medicalOrTreatmentInformation", "profanityOrCrudeHumor",
+        "sexualContentGraphicAndNudity", "sexualContentOrNudity",
+        "violenceCartoonOrFantasy", "violenceRealistic",
+        "violenceRealisticProlongedGraphicOrSadistic",
+    ]
+    BOOL_QUESTIONS = [
+        "gambling", "lootBoxes", "unrestrictedWebAccess", "advertising",
+        "healthOrWellnessTopics", "messagingAndChat", "parentalControls",
+        "userGeneratedContent", "usersCanInteract", "ageAssurance",
+    ]
     st, ard = c.request("GET", f"/v1/appInfos/{info_id}/ageRatingDeclaration")
     if st == 200 and ard.get("data"):
         ard_id = ard["data"]["id"]
         attrs = ard["data"].get("attributes") or {}
         new_attrs = {}
+        for k in ENUM_QUESTIONS:
+            if k in attrs and k not in SKIP_KEYS:
+                new_attrs[k] = "NONE"
+        for k in BOOL_QUESTIONS:
+            if k in attrs and k not in SKIP_KEYS:
+                new_attrs[k] = False
+        # any other non-null question keys returned by the API
         for k, v in attrs.items():
+            if k in SKIP_KEYS or k in new_attrs or v is None:
+                continue
             if isinstance(v, bool):
                 new_attrs[k] = False
             elif isinstance(v, str):
                 new_attrs[k] = "NONE"
-            # null values (e.g. kidsAgeBand) are left untouched
-        print(f"  ageRatingDeclaration id={ard_id}: setting {len(new_attrs)} attributes to NONE/false")
+        print(f"  ageRatingDeclaration id={ard_id}: answering {len(new_attrs)} questions NONE/false "
+              f"(present keys: {sorted(attrs.keys())})")
         patch(c, "ageRatingDeclaration", f"/v1/ageRatingDeclarations/{ard_id}",
               "ageRatingDeclarations", ard_id, attributes=new_attrs)
     else:
@@ -281,8 +308,17 @@ def main():
     st, sched = c.request("GET", f"/v1/apps/{app_id}/appPriceSchedule")
     if st == 200 and sched.get("data"):
         print(f"PROBE appPriceSchedule: EXISTS id={sched['data']['id']}")
-    else:
-        print(f"PROBE appPriceSchedule: HTTP {st} (not set or not readable)")
+        prices, pst, praw = c.get_all(f"/v1/appPriceSchedules/{app_id}/manualPrices",
+                                      params={"limit": 200, "include": "appPricePoint,territory"})
+        pinc = {(i["type"], i["id"]): i for i in praw.get("included", [])} if isinstance(praw, dict) else {}
+        if not prices:
+            print("PROBE manualPrices: NONE (no price set)")
+        for pr in prices:
+            rels = pr.get("relationships") or {}
+            pp = pinc.get(("appPricePoints", ((rels.get("appPricePoint") or {}).get("data") or {}).get("id")), {})
+            terr = ((rels.get("territory") or {}).get("data") or {}).get("id")
+            print(f"PROBE manualPrice: territory={terr} customerPrice={pp.get('attributes', {}).get('customerPrice')} "
+                  f"startDate={pr.get('attributes', {}).get('startDate')}")
 
     print("---- SUMMARY ----")
     if failures:
