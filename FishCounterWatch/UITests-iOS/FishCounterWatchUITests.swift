@@ -237,4 +237,60 @@ final class FishCounterWatchUITests: XCTestCase {
         add(attachment)
         XCTAssertTrue(icon.exists, "ホーム画面にアプリアイコンが見つかりません")
     }
+
+    /// 釣行詳細の共有レポート導線（実機フィードバック: 「レポート画像を
+    /// 作成」を押しても反応がない、の再現確認）。
+    ///
+    /// 2段階導線の両方を実際に押す:
+    /// 1. 「レポート画像を作成」→ ImageRenderer で画像が生成され、
+    ///    「レポート画像を共有」行が出現すること。
+    /// 2. 「レポート画像を共有」→ システム共有シートが開くこと。
+    /// 各段階で撮影し、どこで止まるかを証跡として残す。
+    func test10HistoryDetailShareFlow() {
+        let app = launchSeeded()
+        app.buttons["履歴"].tap()
+        XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
+        let cell = app.cells.containing(
+            NSPredicate(format: "label CONTAINS %@", "東京湾")
+        ).firstMatch
+        if cell.waitForExistence(timeout: 10) {
+            cell.tap()
+        } else {
+            let button = app.buttons.containing(
+                NSPredicate(format: "label CONTAINS %@", "東京湾")
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "東京湾の釣行行が見つかりません")
+            button.tap()
+        }
+        XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
+
+        let createButton = app.buttons["レポート画像を作成"]
+        for _ in 0..<6 where !createButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(createButton.waitForExistence(timeout: 10), "レポート画像を作成ボタンが見つかりません")
+        takeScreenshot(app, name: "ios-17-share-before-create")
+        createButton.tap()
+
+        let shareButton = app.buttons["レポート画像を共有"]
+        let created = shareButton.waitForExistence(timeout: 10)
+        takeScreenshot(app, name: "ios-18-share-after-create")
+        XCTAssertTrue(created, "作成を押しても「レポート画像を共有」が出ませんでした（画像生成が nil の可能性）")
+
+        shareButton.tap()
+        // 共有シートはアクティビティ一覧（コピー / 画像を保存 等）か
+        // シート要素の出現で判定する。
+        var sheetShown = false
+        for _ in 0..<20 where !sheetShown {
+            sheetShown = app.buttons["コピー"].exists
+                || app.buttons["画像を保存"].exists
+                || app.cells["コピー"].exists
+                || app.sheets.firstMatch.exists
+            if !sheetShown {
+                Thread.sleep(forTimeInterval: 0.5)
+            }
+        }
+        takeScreenshot(app, name: "ios-19-share-sheet")
+        XCTAssertTrue(sheetShown, "共有ボタンを押しても共有シートが開きませんでした")
+    }
 }
