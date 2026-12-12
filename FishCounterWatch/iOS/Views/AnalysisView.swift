@@ -112,7 +112,7 @@ struct AnalysisView: View {
             .phoneListRow()
             .listRowSeparator(.hidden)
             HStack(spacing: 12) {
-                kpiCell("1回平均", String(format: "%.1f", summary.averagePerTrip), "匹")
+                kpiCell("1回平均", String(format: "%.1f", summary.averagePerTrip), "匹／回")
                 kpiCell("自己ベスト", "\(summary.bestTripCount)", "匹")
             }
             .phoneListRow()
@@ -257,7 +257,7 @@ struct AnalysisView: View {
     private var turningPointSection: some View {
         let distribution = TideAnalytics.turningPointDistribution(
             trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
-        // 範囲外（最も近い転流点から3時間を超える）ヒットは分布に出ないため、
+        // 範囲外（最も近い転流点から3時間半を超える）ヒットは分布に出ないため、
         // 黙って捨てず事実として件数を併記する（中-2）。
         let outOfRangeCount = TideAnalytics.turningPointOutOfRangeCount(
             trips: finishedTrips, hits: allHits, pondFieldIDs: pondFieldIDs)
@@ -289,7 +289,7 @@ struct AnalysisView: View {
                     }
                 }
                 if outOfRangeCount > 0 {
-                    Text("転流点から3時間を超えるヒット \(outOfRangeCount)匹")
+                    Text("転流点から3時間半を超えるヒット \(outOfRangeCount)匹")
                         .font(.system(size: 13))
                         .foregroundStyle(PhonePalette.textSub)
                         .phoneListRow()
