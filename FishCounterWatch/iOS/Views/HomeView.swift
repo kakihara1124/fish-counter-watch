@@ -194,7 +194,9 @@ struct HomeView: View {
             } else {
                 ForEach(recent, id: \.id) { trip in
                     NavigationLink(value: trip.id) {
-                        TripRowView(trip: trip)
+                        // カード内（List の外）では標準シェブロンが出ない
+                        // ため、自前シェブロンを表示する（項目23）。
+                        TripRowView(trip: trip, showsChevron: true)
                     }
                     .buttonStyle(.plain)
                     if trip.id != recent.last?.id {
@@ -250,9 +252,16 @@ struct HomeView: View {
 }
 
 /// 履歴一覧と共通の釣行行（日付・場所・総匹数・魚種（匹数順に最大3種＋ほか））。
+///
+/// シェブロンは表示側で一本化する（実機フィードバック項目23: 履歴一覧で
+/// 「>>」になる重複の解消）。履歴タブは List 内の NavigationLink が標準
+/// シェブロンを出すため `showsChevron = false`（既定）にし、ホームの
+/// 「最近の釣行」は List の外（カード内）で標準シェブロンが出ないため、
+/// 呼び出し側が `true` を渡して自前シェブロンだけを出す。
 struct TripRowView: View {
     @Environment(PhoneModel.self) private var model
     let trip: Trip
+    var showsChevron: Bool = false
 
     var body: some View {
         HStack(spacing: 10) {
@@ -293,9 +302,11 @@ struct TripRowView: View {
                         .lineLimit(1)
                 }
             }
-            Image(systemName: "chevron.right")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(PhonePalette.textSub)
+            if showsChevron {
+                Image(systemName: "chevron.right")
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(PhonePalette.textSub)
+            }
         }
         .padding(.vertical, 4)
         .contentShape(Rectangle())
