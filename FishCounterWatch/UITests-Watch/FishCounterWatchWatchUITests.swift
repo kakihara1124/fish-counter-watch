@@ -337,13 +337,14 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         // 入力 UI（シート）の提示を待つ。
         Thread.sleep(forTimeInterval: 3)
         takeScreenshot(app, name: "watch-16-create-input-debug")
-        // フォーカスを持つ入力欄があれば（提示されたシート側の欄を含む）
-        // そちらへ、無ければ元のフィールドへ入力する。
-        if field.hasKeyboardFocus {
-            field.typeText(name)
-        } else if let focused = app.textFields.allElementsBoundByIndex
-            .first(where: { $0.hasKeyboardFocus }) {
-            focused.typeText(name)
+        // 入力 UI がシートとして提示された場合は、その側の入力欄
+        // （最後に現れた TextField）へ入力する。提示されなければ
+        // 元のフィールドへ入力する。
+        // （XCUIElement.hasKeyboardFocus は watchOS 向け XCTest では
+        // 使えないため、欄の増減で判定する。）
+        let fields = app.textFields.allElementsBoundByIndex
+        if fields.count > 1, let sheetField = fields.last {
+            sheetField.typeText(name)
         } else {
             field.typeText(name)
         }
