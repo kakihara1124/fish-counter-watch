@@ -336,6 +336,24 @@ def main():
                 print(f"    review screenshot: {json.dumps(shot['data'].get('attributes', {}), ensure_ascii=False)}")
             else:
                 print(f"    review screenshot: NONE (GET HTTP {st_s})")
+            # State recompute nudge: subscription state is known to be
+            # recomputed on a subscription-level edit, not eagerly after
+            # related resources (prices/availability/screenshot) are added.
+            # A no-op PATCH (same name) triggers recomputation without
+            # changing any user-visible metadata. Nothing is submitted.
+            if sa.get("state") == "MISSING_METADATA":
+                body = {"data": {"type": "subscriptions", "id": s["id"],
+                                 "attributes": {"name": sa.get("name")}}}
+                st_p, resp_p = c.request("PATCH", f"/v1/subscriptions/{s['id']}", body=body)
+                print(f"    nudge PATCH (same name): HTTP {st_p}")
+                if st_p == 200 and resp_p.get("data"):
+                    print(f"    state right after PATCH: {resp_p['data']['attributes'].get('state')}")
+                    time.sleep(10)
+                    st_g, fresh = c.request("GET", f"/v1/subscriptions/{s['id']}")
+                    if st_g == 200 and fresh.get("data"):
+                        print(f"    state after 10s: {fresh['data']['attributes'].get('state')}")
+                else:
+                    report_errors("nudge PATCH subscription", st_p, resp_p)
 
     print("---- SUMMARY ----")
     if failures:
