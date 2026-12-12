@@ -624,7 +624,7 @@ final class WatchSessionModel {
 
     /// 実際の開始処理。種別は「選択フィールドの kind（あれば）→ 無ければ
     /// 前回使った種別を引き継ぐ（初回のみ船。レビュー 中-2）」で決める。
-    /// 変更は iPhone の履歴詳細から従来どおり可能。
+    /// 事後の変更は iPhone 履歴詳細でのフィールド付け替えに追随する（項目27）。
     private func performStartTrip() {
         guard let speciesID = selectedSpeciesID else { return }
         UserDefaults.standard.set(limitValue, forKey: "watch.lastLimitValue")

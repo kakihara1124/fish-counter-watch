@@ -159,6 +159,62 @@ final class FieldRepositoryTests: XCTestCase {
         XCTAssertNil(try repository.trip(id: trip.id)?.fieldID)
     }
 
+    // MARK: - 種別のフィールド追随（項目27）
+
+    func testSetTripFieldFollowsFieldKind() throws {
+        // プリセット: 堤防=.shore / 船=.boat / 管理釣り場=.pond
+        let seeded = try repository.seedFieldPresets()
+        let shore = try XCTUnwrap(seeded.first { $0.name == "堤防" })
+        let boat = try XCTUnwrap(seeded.first { $0.name == "船" })
+        let pond = try XCTUnwrap(seeded.first { $0.name == "管理釣り場" })
+
+        // 開始時は kind を明示（既定 .boat）。フィールド付け替えで追随する。
+        let trip = try repository.startTrip(kind: .boat, fieldID: shore.id)
+        XCTAssertEqual(trip.kind, .boat, "startTrip 自体は kind を変えない（開始時の追随は Watch 側の責務）")
+
+        let toPond = try repository.setTripField(tripID: trip.id, fieldID: pond.id)
+        XCTAssertEqual(toPond?.kind, .pond, "kind 付きフィールドへの付け替えで trip.kind が追随する")
+        XCTAssertEqual(try repository.trip(id: trip.id)?.kind, .pond)
+
+        let toBoat = try repository.setTripField(tripID: trip.id, fieldID: boat.id)
+        XCTAssertEqual(toBoat?.kind, .boat)
+        XCTAssertEqual(try repository.trip(id: trip.id)?.kind, .boat)
+
+        // 同期ペイロードにも追随後の kind が載ること
+        var payloads: [SyncPayload] = []
+        repository.onRecordChange = { payloads.append($0) }
+        _ = try repository.setTripField(tripID: trip.id, fieldID: pond.id)
+        XCTAssertEqual(payloads.count, 1)
+        if case .trip(let dto) = payloads[0] {
+            XCTAssertEqual(dto.kind, .pond)
+            XCTAssertEqual(dto.fieldID, pond.id)
+        } else {
+            XCTFail("Trip ペイロードが発火すること: \(payloads)")
+        }
+    }
+
+    func testSetTripFieldWithoutKindDoesNotChangeTripKind() throws {
+        let seeded = try repository.seedFieldPresets()
+        let boat = try XCTUnwrap(seeded.first { $0.name == "船" })
+        let custom = try repository.addField(name: "マイ釣り場") // kind = nil
+        XCTAssertNil(custom.kind)
+
+        let trip = try repository.startTrip(kind: .boat, fieldID: boat.id)
+        XCTAssertEqual(trip.kind, .boat)
+
+        // kind なしフィールドへの付け替えでは kind は変わらない
+        let reassigned = try repository.setTripField(tripID: trip.id, fieldID: custom.id)
+        XCTAssertEqual(reassigned?.fieldID, custom.id)
+        XCTAssertEqual(reassigned?.kind, .boat, "kind なしフィールドでは trip.kind を変更しない")
+        XCTAssertEqual(try repository.trip(id: trip.id)?.kind, .boat)
+
+        // 未設定化（nil）でも kind は変わらない
+        let cleared = try repository.setTripField(tripID: trip.id, fieldID: nil)
+        XCTAssertNil(cleared?.fieldID)
+        XCTAssertEqual(cleared?.kind, .boat, "未設定化では trip.kind を変更しない")
+        XCTAssertEqual(try repository.trip(id: trip.id)?.kind, .boat)
+    }
+
     // MARK: - 全データ削除
 
     func testDeleteAllUserDataIncludesFields() throws {

@@ -7,7 +7,9 @@ import FishingCore
 ///
 /// できること: ヒットの追加・削除、魚種の付け替え、サイズ入力（単位設定に従う）、
 /// キープ／リリース切替、場所の後付け（既存選択・新規作成・未設定に戻す）、
-/// メモ編集、釣行種別の変更、釣行の削除（ページ内2段階確認）。
+/// メモ編集、釣行の削除（ページ内2段階確認）。
+/// 釣行種別（kind）はフィールドの付け替えに追随する（項目27で種別
+/// セグメントを削除。フィールド側の kind が正）。
 struct TripDetailView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -178,14 +180,6 @@ struct TripDetailView: View {
             }
             .phoneListRow()
 
-            Picker("種別", selection: kindBinding(trip)) {
-                ForEach(TripKind.allCases, id: \.self) { kind in
-                    Text(kind.phoneLabel).tag(kind)
-                }
-            }
-            .pickerStyle(.segmented)
-            .phoneListRow()
-
             Picker("フィールド", selection: fieldBinding(trip)) {
                 Text("未設定").tag(UUID?.none)
                 // 現在割り当たっているフィールドが論理削除済みで候補に無い
@@ -262,13 +256,6 @@ struct TripDetailView: View {
             return "\(start)〜\(end)（\(TripDateText.duration(from: trip.startedAt, to: endedAt))）"
         }
         return "\(start)〜（進行中）"
-    }
-
-    private func kindBinding(_ trip: Trip) -> Binding<TripKind> {
-        Binding(
-            get: { trip.kind },
-            set: { model.updateKind(tripID: trip.id, kind: $0) }
-        )
     }
 
     private func fieldBinding(_ trip: Trip) -> Binding<UUID?> {

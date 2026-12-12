@@ -30,8 +30,13 @@ public final class Field {
     ///
     /// Field は自由に追加できる分類だが、潮分析では管理釣り場（pond）を
     /// 除外する必要があるため、プリセットには対応する TripKind を持たせる。
-    /// ユーザー追加のフィールドは nil（＝種別マッピングなし。分析側は
-    /// Trip 自身の `kind` を正とし、これはあくまで開始時の既定値の供給源）。
+    /// ユーザー追加のフィールドは nil（＝種別マッピングなし）。
+    /// kind を持つフィールドが釣行に割り当てられると、Trip の `kind` は
+    /// その kind に追随する（開始時は Watch 開始処理、事後は
+    /// `TripRepository.setTripField`。項目27で釣行詳細の種別セグメントを
+    /// 削除し、種別はフィールド側から決まる形に一本化した）。
+    /// kind を持たないフィールドへの付け替え・未設定化では Trip の
+    /// `kind` は変わらない（その場合は Trip 自身の `kind` が正のまま）。
     public var kind: TripKind? = nil
 
     public init(

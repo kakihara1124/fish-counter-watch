@@ -69,6 +69,21 @@ final class FishCounterWatchUITests: XCTestCase {
             button.tap()
         }
         XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
+        // 項目27: 釣行詳細に種別セグメント（船／堤防・岸／管理釣り場）は無く、
+        // フィールド行は残っていること。
+        XCTAssertFalse(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "種別")).firstMatch.exists,
+            "釣行詳細に種別セグメントのラベルが残っています")
+        XCTAssertFalse(app.buttons["管理釣り場"].exists,
+                       "釣行詳細に種別セグメントの選択肢が残っています")
+        XCTAssertFalse(app.buttons["堤防・岸"].exists,
+                       "釣行詳細に種別セグメントの選択肢が残っています")
+        XCTAssertTrue(
+            app.descendants(matching: .any)
+                .matching(NSPredicate(format: "label == %@", "フィールド")).firstMatch
+                .waitForExistence(timeout: 10),
+            "釣行詳細にフィールド行がありません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 

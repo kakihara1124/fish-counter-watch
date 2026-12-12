@@ -855,10 +855,20 @@ public final class TripRepository {
 
     /// 釣行へフィールドを割り当てる（事後付け替え）。`fieldID` に nil を
     /// 渡すと未設定に戻す（`assignPlace` と同じ作り）。
+    ///
+    /// フィールドが種別（kind）を持っていれば、釣行の kind もその kind に
+    /// 追随させる（実機フィードバック項目27: 釣行詳細の種別セグメントを
+    /// 削除し、種別はフィールド側から決まる形に一本化。Watch 開始時の
+    /// 規則＝選択フィールドの kind → trip.kind と揃える）。
+    /// kind を持たないフィールドへの付け替え、および未設定化（nil）では
+    /// trip.kind を変更しない。
     @discardableResult
     public func setTripField(tripID: UUID, fieldID: UUID?) throws -> Trip? {
         guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
         trip.fieldID = fieldID
+        if let fieldID, let field = try fetchField(id: fieldID), let fieldKind = field.kind {
+            trip.kind = fieldKind
+        }
         trip.updatedAt = Date()
         try context.save()
         emit(.trip(TripDTO(trip)))
