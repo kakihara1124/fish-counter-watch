@@ -198,8 +198,12 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 2)
         takeScreenshot(app, name: "watch-10-w4-summary")
         // 内訳が最初の表示範囲に収まらない場合でも、スクロールで
-        // 目視確認できることを写しておく。
-        app.swipeUp()
+        // 目視確認できることを写しておく。app.swipeUp() は画面下部の
+        // 「完了」ボタン（ScrollView の外）からドラッグが始まりスクロール
+        // しないため、ScrollView の中から始める座標ドラッグで送る。
+        let dragStart = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.55))
+        let dragEnd = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.33))
+        dragStart.press(forDuration: 0.1, thenDragTo: dragEnd)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "watch-11-w4-summary-scrolled")
         done.tap()
