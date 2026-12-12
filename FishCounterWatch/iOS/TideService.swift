@@ -31,6 +31,30 @@ enum TideService {
         }
     }
 
+    /// 指定地点の当日＋翌日分を先行取得してキャッシュする
+    /// （§4.3 取得タイミング1・2: 釣行開始イベント受信時／アプリ起動・
+    /// フォアグラウンド復帰時）。
+    ///
+    /// キャッシュの実体は (地点×年) テキストのため、先読み = 当日と翌日が
+    /// 属する年のテキストを取得済みにすること（年跨ぎの場合は2年分）。
+    /// 取得に成功したことが分かるよう、パースできることまで確認する。
+    /// 失敗は握り潰す（カウントや通常操作を妨げないことが前提）。
+    static func prefetchTodayAndTomorrow(stationID: String, now: Date = Date()) async {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .asiaTokyo
+        let tomorrow = calendar.date(byAdding: .day, value: 1, to: now) ?? now
+        let years = Set([
+            calendar.component(.year, from: now),
+            calendar.component(.year, from: tomorrow),
+        ])
+        for year in years {
+            guard let text = await yearText(stationID: stationID, year: year),
+                  (try? JMATideParser.parse(text)) != nil else {
+                continue
+            }
+        }
+    }
+
     /// (地点×年) テキスト。ファイルキャッシュがあれば読み、無ければ
     /// 気象庁から取得して保存する。
     private static func yearText(stationID: String, year: Int) async -> String? {

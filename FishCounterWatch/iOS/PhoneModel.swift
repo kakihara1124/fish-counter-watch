@@ -54,10 +54,51 @@ final class PhoneModel {
         appModel.syncCoordinator.onDidApplyRemoteChange = { [weak self] in
             Task { @MainActor [weak self] in
                 self?.reload()
+                // §4.3 取得タイミング1: 釣行開始イベントの同期受信も
+                // この経路で届くため、当日＋翌日分の潮データを先読みする。
+                self?.prefetchTidesIfNeeded()
             }
         }
         subscriptions.start()
         reload()
+    }
+
+    // MARK: - 潮データの先読み（§4.3）
+
+    /// 先読みの多重起動ガード（起動・復帰・同期受信が重なっても1本だけ走らせる）。
+    private var tidePrefetchInFlight = false
+
+    /// 当日＋翌日分の潮データを最寄り地点について先行取得する
+    /// （§4.3 取得タイミング1・2）。
+    ///
+    /// 地点の決定は履歴詳細のカルテと同じ順序（§4.2）:
+    /// 直近の釣行のスナップショット地点 → 直近の釣行の GPS 最寄り → 前回使用。
+    /// 地点が決まらない・取得に失敗しても通常操作には一切影響しない
+    /// （失敗は TideService 側で握り潰される）。
+    /// アプリ起動／フォアグラウンド復帰時は ContentView から呼ばれる。
+    func prefetchTidesIfNeeded() {
+        guard !tidePrefetchInFlight, let stationID = prefetchStationID() else { return }
+        tidePrefetchInFlight = true
+        Task { [weak self] in
+            await TideService.prefetchTodayAndTomorrow(stationID: stationID)
+            await MainActor.run { self?.tidePrefetchInFlight = false }
+        }
+    }
+
+    private func prefetchStationID() -> String? {
+        // trips は開始が新しい順。
+        for trip in trips {
+            if let stationID = trip.tideSnapshot?.stationID {
+                return stationID
+            }
+        }
+        for trip in trips {
+            if let latitude = trip.latitude, let longitude = trip.longitude,
+               let station = TideStations.nearest(latitude: latitude, longitude: longitude) {
+                return station.id
+            }
+        }
+        return UserDefaults.standard.string(forKey: TideService.lastStationDefaultsKey)
     }
 
     // MARK: - 読み込み

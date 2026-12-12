@@ -29,6 +29,7 @@ import SwiftUI
 /// 任せる（空白は標準タブバーと同じインジケータ帯域のみになる）。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
+    @Environment(\.scenePhase) private var scenePhase
     @State private var model: PhoneModel?
     @State private var selectedTab = 0
 
@@ -69,6 +70,15 @@ struct ContentView: View {
         .task {
             if model == nil {
                 model = PhoneModel(appModel: appModel)
+            }
+            // §4.3 取得タイミング2: アプリ起動時に当日＋翌日分の潮データを先読みする。
+            model?.prefetchTidesIfNeeded()
+        }
+        .onChange(of: scenePhase) { _, newPhase in
+            // §4.3 取得タイミング2: フォアグラウンド復帰時も先読みする
+            // （キャッシュ済みなら通信は発生しない）。
+            if newPhase == .active {
+                model?.prefetchTidesIfNeeded()
             }
         }
     }
