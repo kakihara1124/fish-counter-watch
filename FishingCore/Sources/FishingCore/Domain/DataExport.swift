@@ -11,8 +11,9 @@ import Foundation
 ///
 /// CSV の列定義（技術設計書 §8 未決事項7への実装側の決定。2026-12-10）:
 /// UTF-8、1ヒット1行。ゼロヒットの釣行も1行出す（釣行の存在と分母を失わないため）。
-/// 列: 釣行ID, 釣行日, 開始時刻, 終了時刻, 種別, 場所名, 魚種, ヒット時刻,
+/// 列: 釣行ID, 釣行日, 開始時刻, 終了時刻, 種別, 場所名, フィールド, 魚種, ヒット時刻,
 ///     ヒット日時, サイズ(cm), キープ/リリース
+/// フィールド列はフィールドマスタ追加（2026-12-12）に伴い場所名の直後へ追加。
 /// 時刻は釣行の timeZoneID 基準のローカル時刻（ISO 8601、日時分離）。
 /// ヒット日時は日跨ぎ釣行でもヒットの日付が失われないよう、ISO 8601 の
 /// 完全形式（yyyy-MM-dd'T'HH:mm:ss）で別列に持つ（レビュー 中-5。2026-12-10）。
@@ -21,15 +22,18 @@ public enum DataExport {
 
     // MARK: - CSV
 
-    public static let csvHeader = "釣行ID,釣行日,開始時刻,終了時刻,種別,場所名,魚種,ヒット時刻,ヒット日時,サイズ(cm),キープ/リリース"
+    public static let csvHeader = "釣行ID,釣行日,開始時刻,終了時刻,種別,場所名,フィールド,魚種,ヒット時刻,ヒット日時,サイズ(cm),キープ/リリース"
 
     /// CSV 文字列を生成する。実行側のプランゲートは `FeatureGate.canExportCSV`
     /// を呼び出し側（UI と書き出し実行の両方）で確認すること。本関数は生成のみ。
+    /// `fieldName` はフィールド名リゾルバ（`placeName` と同じパターン）。
+    /// 既存の呼び出し側互換のためデフォルト（常に未設定）を持つ。
     public static func csv(
         trips: [Trip],
         hits: [Hit],
         speciesName: (UUID) -> String?,
-        placeName: (UUID) -> String?
+        placeName: (UUID) -> String?,
+        fieldName: (UUID) -> String? = { _ in nil }
     ) -> String {
         let validTrips = trips.filter { !$0.isLogicallyDeleted }
             .sorted { $0.startedAt < $1.startedAt }
@@ -48,8 +52,9 @@ public enum DataExport {
                 Self.formatter("HH:mm:ss", timeZone: tz).string(from: $0)
             } ?? ""
             let place = trip.placeID.flatMap { placeName($0) } ?? ""
+            let field = trip.fieldID.flatMap { fieldName($0) } ?? ""
             let base = [
-                trip.id.uuidString, day, start, end, trip.kind.rawValue, place,
+                trip.id.uuidString, day, start, end, trip.kind.rawValue, place, field,
             ]
             let tripHits = hitsByTrip[trip.id] ?? []
             if tripHits.isEmpty {
@@ -120,6 +125,9 @@ public enum DataExport {
         public var hits: [HitRecord]
         public var species: [SpeciesRecord]
         public var places: [PlaceRecord]
+        /// フィールドマスタの書き出し（2026-12-12 追加）。旧形式の JSON
+        /// （このキー無し）も decode できるようデフォルト値を持つ。
+        public var fields: [FieldRecord] = []
     }
 
     /// Trip の書き出しレコード。**座標（latitude/longitude）を除く全項目**を
@@ -138,6 +146,10 @@ public enum DataExport {
         public var state: TripState
         public var kind: TripKind
         public var placeID: UUID?
+        /// フィールド参照（ID）と、その解決名。ID だけでは書き出し単体で
+        /// 読めないため、名前も併記して復元可能な形にする（2026-12-12）。
+        public var fieldID: UUID?
+        public var fieldName: String?
         public var currentSpeciesID: UUID?
         public var keepLimit: Int?
         public var memo: String
@@ -173,6 +185,21 @@ public enum DataExport {
         public var isDeleted: Bool
     }
 
+    /// Field の書き出しレコード。モデルの全項目を含む（座標は存在しない）。
+    /// `presetID` / `kind` はプリセット由来の判別と種別マッピングを
+    /// 復元時に失わないために必要（SpeciesRecord と同じ考え方）。
+    public struct FieldRecord: Codable, Equatable, Sendable {
+        public var id: UUID
+        public var createdAt: Date
+        public var updatedAt: Date
+        public var schemaVersion: Int
+        public var name: String
+        public var sortOrder: Int
+        public var presetID: String?
+        public var kind: TripKind?
+        public var isDeleted: Bool
+    }
+
     /// Place の書き出しレコード。**座標を除く全項目**を含む
     /// （座標は TripRecord と同じく意図的に除外）。
     public struct PlaceRecord: Codable, Equatable, Sendable {
@@ -184,14 +211,17 @@ public enum DataExport {
         public var isDeleted: Bool
     }
 
-    /// JSON データを生成する。`species` / `places` は呼び出し側が渡した集合を
-    /// そのまま写す（削除済みでも Hit が参照する魚種の名前を復元できるよう、
-    /// `isDeleted` フラグ付きで含める）。Trip/Hit は有効分のみに絞る。
+    /// JSON データを生成する。`species` / `places` / `fields` は呼び出し側が
+    /// 渡した集合をそのまま写す（削除済みでも Hit が参照する魚種の名前や
+    /// Trip が参照するフィールド名を復元できるよう、`isDeleted` フラグ付きで
+    /// 含める）。Trip/Hit は有効分のみに絞る。`fields` は既存の呼び出し側
+    /// 互換のためデフォルト（空）を持つ。
     public static func jsonData(
         trips: [Trip],
         hits: [Hit],
         species: [Species],
         places: [Place],
+        fields: [Field] = [],
         exportedAt: Date = Date()
     ) throws -> Data {
         let validTrips = trips.filter { !$0.isLogicallyDeleted }
@@ -201,6 +231,8 @@ public enum DataExport {
             .filter { validTripIDs.contains($0.tripID) }
             .sorted { $0.caughtAt < $1.caughtAt }
 
+        let fieldNameByID = Dictionary(fields.map { ($0.id, $0.name) },
+                                       uniquingKeysWith: { first, _ in first })
         let document = Document(
             exportedAt: exportedAt,
             trips: validTrips.map {
@@ -209,7 +241,10 @@ public enum DataExport {
                     schemaVersion: $0.schemaVersion,
                     startedAt: $0.startedAt, endedAt: $0.endedAt,
                     timeZoneID: $0.timeZoneID, state: $0.state, kind: $0.kind,
-                    placeID: $0.placeID, currentSpeciesID: $0.currentSpeciesID,
+                    placeID: $0.placeID,
+                    fieldID: $0.fieldID,
+                    fieldName: $0.fieldID.flatMap { fieldNameByID[$0] },
+                    currentSpeciesID: $0.currentSpeciesID,
                     keepLimit: $0.keepLimit, memo: $0.memo,
                     tideSnapshot: $0.tideSnapshot
                 )
@@ -234,6 +269,13 @@ public enum DataExport {
                 PlaceRecord(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
                             schemaVersion: $0.schemaVersion,
                             name: $0.name, isDeleted: $0.isLogicallyDeleted)
+            },
+            fields: fields.map {
+                FieldRecord(id: $0.id, createdAt: $0.createdAt, updatedAt: $0.updatedAt,
+                            schemaVersion: $0.schemaVersion,
+                            name: $0.name, sortOrder: $0.sortOrder,
+                            presetID: $0.presetID, kind: $0.kind,
+                            isDeleted: $0.isLogicallyDeleted)
             }
         )
         let encoder = JSONEncoder()

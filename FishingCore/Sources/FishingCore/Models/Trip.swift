@@ -34,6 +34,10 @@ public final class Trip {
     public var longitude: Double? = nil
     /// 後付けの場所（M7b）。未設定は nil（「場所未設定」）。
     public var placeID: UUID? = nil
+    /// 開始時に選んだフィールド（釣り場の種類。フィールドマスタ参照）。
+    /// 未設定は nil。Place（名前つき場所）とは別概念で、後付けも可能
+    /// （`TripRepository.setTripField`）。追加は lightweight migration 前提。
+    public var fieldID: UUID? = nil
     /// 現在選択中の魚種（カウンター主表示の魚種）。
     ///
     /// レビュー 1-1 対応で追加（当初 §2.2 は「最後の有効 Hit から導出」する設計だったが、
@@ -56,7 +60,8 @@ public final class Trip {
         keepLimit: Int? = nil,
         latitude: Double? = nil,
         longitude: Double? = nil,
-        currentSpeciesID: UUID? = nil
+        currentSpeciesID: UUID? = nil,
+        fieldID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = startedAt
@@ -68,5 +73,6 @@ public final class Trip {
         self.latitude = latitude
         self.longitude = longitude
         self.currentSpeciesID = currentSpeciesID
+        self.fieldID = fieldID
     }
 }

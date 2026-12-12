@@ -13,7 +13,11 @@ public enum FishingSchemaV1: VersionedSchema {
         // 同期の台帳（端末ローカル専用。WatchConnectivity の同期対象ではない）。
         // レビュー 2-1 対応で追加。SyncDeletionEpochRecord は重大-2 対応
         // （削除世代の永続化）で追加。モデルの追加は lightweight migration。
-        [Trip.self, Hit.self, Species.self, Place.self, SyncPendingEvent.self, SyncAppliedMark.self, SyncDeletionEpochRecord.self]
+        // Field（フィールドマスタ）は実機フィードバック項目12（2026-12-12）
+        // で追加。同期台帳モデル追加の前例に倣い V1 へ追加し lightweight
+        // migration とする。Trip.fieldID の追加（Optional・デフォルト nil）
+        // も同じく lightweight で収まる。
+        [Trip.self, Hit.self, Species.self, Place.self, Field.self, SyncPendingEvent.self, SyncAppliedMark.self, SyncDeletionEpochRecord.self]
     }
 }
 

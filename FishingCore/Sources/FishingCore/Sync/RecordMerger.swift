@@ -46,6 +46,7 @@ public enum RecordMerger {
         case .hit(let dto): return try applyHit(dto, in: context)
         case .species(let dto): return try applySpecies(dto, in: context)
         case .place(let dto): return try applyPlace(dto, in: context)
+        case .field(let dto): return try applyField(dto, in: context)
         case .deletionEpoch(let dto): return try applyDeletionEpoch(dto, in: context)
         }
     }
@@ -144,6 +145,24 @@ public enum RecordMerger {
         }
     }
 
+    /// Field の適用。Species と同じ LWW（削除世代の抑止は付けない。
+    /// マスタは `DeletionEpoch.swift` の設計どおり世代抑止の対象外）。
+    private static func applyField(_ dto: FieldDTO, in context: ModelContext) throws -> MergeOutcome {
+        guard let existing = try fetchField(id: dto.id, in: context) else {
+            context.insert(dto.makeModel())
+            return .inserted
+        }
+        switch decision(incoming: dto.updatedAt, existing: existing.updatedAt) {
+        case .update:
+            dto.apply(to: existing)
+            return .updated
+        case .duplicate:
+            return .ignoredDuplicate
+        case .stale:
+            return .ignoredStale
+        }
+    }
+
     private static func applyPlace(_ dto: PlaceDTO, in context: ModelContext) throws -> MergeOutcome {
         guard let existing = try fetchPlace(id: dto.id, in: context) else {
             context.insert(dto.makeModel())
@@ -197,6 +216,11 @@ public enum RecordMerger {
 
     private static func fetchPlace(id: UUID, in context: ModelContext) throws -> Place? {
         let descriptor = FetchDescriptor<Place>(predicate: #Predicate { $0.id == id })
+        return try context.fetch(descriptor).first
+    }
+
+    private static func fetchField(id: UUID, in context: ModelContext) throws -> Field? {
+        let descriptor = FetchDescriptor<Field>(predicate: #Predicate { $0.id == id })
         return try context.fetch(descriptor).first
     }
 }

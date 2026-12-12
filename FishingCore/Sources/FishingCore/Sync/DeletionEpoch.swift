@@ -27,7 +27,7 @@ import Foundation
 ///   論理削除済みのヒット（削除後の継続操作で作られたものを含む）は
 ///   適用しない。後者は `RecordMerger` が親を引いて判定する。
 /// - 論理削除スナップショット自体は常に対象外（削除の収束を妨げない）。
-/// - Species / Place は対象外: マスタの編集は iPhone 側のみで、削除後の
+/// - Species / Place / Field は対象外: マスタの編集は iPhone 側のみで、削除後の
 ///   復活は reseed（プリセット再投入）という明示操作だけが正規経路であり、
 ///   世代で弾くと reseed の配信まで止めてしまうため。
 public struct DeletionEpochDTO: Codable, Sendable, Equatable {
@@ -67,14 +67,14 @@ public enum DeletionGuard {
     /// 未 ack 保留イベントを、世代の受信（または削除の実行）を契機に
     /// 掃除してよいか。削除でない Trip/Hit のうち世代以前に更新された
     /// ものは、相手に送っても世代で抑止されるため保持する意味がない。
-    /// 削除イベントとマスタ（Species/Place）・世代イベントは残す。
+    /// 削除イベントとマスタ（Species/Place/Field）・世代イベントは残す。
     public static func suppressesPendingEvent(payload: SyncPayload, epoch: Date) -> Bool {
         switch payload {
         case .trip(let dto):
             return !dto.isLogicallyDeleted && dto.updatedAt <= epoch
         case .hit(let dto):
             return !dto.isLogicallyDeleted && dto.updatedAt <= epoch
-        case .species, .place, .deletionEpoch:
+        case .species, .place, .field, .deletionEpoch:
             return false
         }
     }

@@ -49,7 +49,8 @@ public final class TripRepository {
         longitude: Double? = nil,
         timeZoneID: String = TimeZone.current.identifier,
         startedAt: Date = Date(),
-        currentSpeciesID: UUID? = nil
+        currentSpeciesID: UUID? = nil,
+        fieldID: UUID? = nil
     ) throws -> Trip {
         let trip = Trip(
             startedAt: startedAt,
@@ -58,7 +59,8 @@ public final class TripRepository {
             keepLimit: keepLimit,
             latitude: latitude,
             longitude: longitude,
-            currentSpeciesID: currentSpeciesID
+            currentSpeciesID: currentSpeciesID,
+            fieldID: fieldID
         )
         context.insert(trip)
         try context.save()
@@ -140,11 +142,12 @@ public final class TripRepository {
         public var hitCount: Int
         public var placeCount: Int
         public var speciesCount: Int
+        public var fieldCount: Int
     }
 
     /// 全データ削除（設定の「全データを削除」。要件の最終チェック決定）。
     ///
-    /// 対象は利用者データの全て: Trip / Hit / Place / Species を論理削除し、
+    /// 対象は利用者データの全て: Trip / Hit / Place / Species / Field を論理削除し、
     /// **各レコードの削除スナップショットを同期層へ発火する**（Watch へも
     /// 既存の論理削除＋同期の仕組みで伝播し、Watch 側でも進行中釣行は
     /// 復元されなくなる）。物理削除はしない（§2.1 の規約どおり）。
@@ -172,11 +175,14 @@ public final class TripRepository {
             .filter { !$0.isLogicallyDeleted }
         let species = try context.fetch(FetchDescriptor<Species>())
             .filter { !$0.isLogicallyDeleted }
+        let fields = try context.fetch(FetchDescriptor<Field>())
+            .filter { !$0.isLogicallyDeleted }
 
         for trip in trips { trip.isLogicallyDeleted = true; trip.updatedAt = now }
         for hit in hits { hit.isLogicallyDeleted = true; hit.updatedAt = now }
         for place in places { place.isLogicallyDeleted = true; place.updatedAt = now }
         for item in species { item.isLogicallyDeleted = true; item.updatedAt = now }
+        for field in fields { field.isLogicallyDeleted = true; field.updatedAt = now }
         try context.save()
 
         // 削除世代を先に発火する（重大-2 対応）。世代を受けた相手は、
@@ -190,12 +196,14 @@ public final class TripRepository {
         for hit in hits { emit(.hit(HitDTO(hit))) }
         for place in places { emit(.place(PlaceDTO(place))) }
         for item in species { emit(.species(SpeciesDTO(item))) }
+        for field in fields { emit(.field(FieldDTO(field))) }
 
         return DeleteAllDataResult(
             tripCount: trips.count,
             hitCount: hits.count,
             placeCount: places.count,
-            speciesCount: species.count
+            speciesCount: species.count,
+            fieldCount: fields.count
         )
     }
 
@@ -742,6 +750,121 @@ public final class TripRepository {
         return PresetRevisionResult(deleted: deleted, restored: restored)
     }
 
+    // MARK: - フィールドマスタ（Field）
+
+    /// 選択候補に出せるフィールド（論理削除済みを除く、sortOrder 昇順）。
+    public func fields() throws -> [Field] {
+        let descriptor = FetchDescriptor<Field>(
+            sortBy: [SortDescriptor(\.sortOrder, order: .forward)]
+        )
+        return try context.fetch(descriptor).filter { !$0.isLogicallyDeleted }
+    }
+
+    /// ID でフィールドを引く。**論理削除済みも対象に含める**。
+    ///
+    /// 削除されたフィールドでもレコード自体は残るため、過去 Trip の
+    /// 表示名は常に解決できる（Species と同じ）。
+    public func field(id: UUID) throws -> Field? {
+        try fetchField(id: id)
+    }
+
+    /// 表示名の解決（論理削除済みのフィールドでも名前を返す）。
+    public func fieldName(id: UUID) throws -> String? {
+        try fetchField(id: id)?.name
+    }
+
+    /// フィールドを追加する。
+    ///
+    /// ID・名前の一意性はアプリ層で担保する方針（§2.7）のため、
+    /// 同名の有効なフィールドが既にあれば新規作成せず既存を返す
+    /// （`addSpecies` と同じ）。`kind` は潮分析用の種別マッピングで、
+    /// ユーザー追加では通常 nil。
+    @discardableResult
+    public func addField(name: String, kind: TripKind? = nil) throws -> Field {
+        if let existing = try fieldWithName(name) {
+            return existing
+        }
+        let maxOrder = try fields().map(\.sortOrder).max() ?? -1
+        let field = Field(name: name, sortOrder: maxOrder + 1, kind: kind)
+        context.insert(field)
+        try context.save()
+        emit(.field(FieldDTO(field)))
+        return field
+    }
+
+    /// フィールドを改名する。
+    ///
+    /// Trip は fieldID 参照のため、ここで `name` を変えるだけで
+    /// **過去の全記録の表示名に自動で反映される**（`renameSpecies` と同じ）。
+    ///
+    /// 重複チェック: 別の有効なフィールドと同名への改名は拒否し、
+    /// nil を返す（名前は変更されない）。
+    @discardableResult
+    public func renameField(id: UUID, to newName: String) throws -> Field? {
+        guard let field = try fetchField(id: id), !field.isLogicallyDeleted else { return nil }
+        if try fieldWithName(newName, excludingID: id) != nil {
+            return nil
+        }
+        field.name = newName
+        field.updatedAt = Date()
+        try context.save()
+        emit(.field(FieldDTO(field)))
+        return field
+    }
+
+    /// フィールドを論理削除する。
+    ///
+    /// 削除の意味論（Species と同じ）:
+    /// - 選択候補（開始時のフィールド選択リスト）からは外れる
+    /// - 過去 Trip の履歴表示は壊れない（レコードが残り、名前が引ける）
+    @discardableResult
+    public func deleteField(id: UUID) throws -> Field? {
+        guard let field = try fetchField(id: id), !field.isLogicallyDeleted else { return nil }
+        field.isLogicallyDeleted = true
+        field.updatedAt = Date()
+        try context.save()
+        emit(.field(FieldDTO(field)))
+        return field
+    }
+
+    /// 日本プリセット（`FieldPresets.japan`）を投入する（重複投入防止つき）。
+    ///
+    /// 既に同名のフィールドがあれば（由来・論理削除済みを問わず）再投入しない
+    /// （`seedSpeciesPresets` と同じ規則）。ユーザーが手動で同名フィールドを
+    /// 追加済みの場合に二重になるのを防ぎ、かつユーザーが消したプリセットが
+    /// 再投入で「復活」してしまわないようにするため。
+    /// 戻り値は今回新規に投入されたフィールド。
+    @discardableResult
+    public func seedFieldPresets() throws -> [Field] {
+        let descriptor = FetchDescriptor<Field>()
+        let existing = try context.fetch(descriptor)
+        let existingNames = Set(existing.map(\.name))
+        let newItems = FieldPresets.japan.filter { !existingNames.contains($0.name) }
+        guard !newItems.isEmpty else { return [] }
+
+        let created = FieldPresets.makeFields(from: newItems, presetID: FieldPresets.japanGroupID)
+        for field in created {
+            context.insert(field)
+        }
+        try context.save()
+        for field in created {
+            emit(.field(FieldDTO(field)))
+        }
+        return created
+    }
+
+    /// 釣行へフィールドを割り当てる（事後付け替え）。`fieldID` に nil を
+    /// 渡すと未設定に戻す（`assignPlace` と同じ作り）。
+    @discardableResult
+    public func setTripField(tripID: UUID, fieldID: UUID?) throws -> Trip? {
+        guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
+        trip.fieldID = fieldID
+        trip.updatedAt = Date()
+        try context.save()
+        emit(.trip(TripDTO(trip)))
+        return trip
+    }
+
     // MARK: - 場所（Place）
 
     /// 場所マスタの一覧（論理削除済みを除く）。
@@ -814,5 +937,18 @@ public final class TripRepository {
     private func fetchPlace(id: UUID) throws -> Place? {
         let descriptor = FetchDescriptor<Place>(predicate: #Predicate { $0.id == id })
         return try context.fetch(descriptor).first
+    }
+
+    private func fetchField(id: UUID) throws -> Field? {
+        let descriptor = FetchDescriptor<Field>(predicate: #Predicate { $0.id == id })
+        return try context.fetch(descriptor).first
+    }
+
+    /// 同名の有効なフィールドを探す（名前の一意性チェックの共通実装。
+    /// `speciesWithName` と同じ）。追加・改名・プリセット投入の全経路で共有する。
+    private func fieldWithName(_ name: String, excludingID: UUID? = nil) throws -> Field? {
+        try context.fetch(FetchDescriptor<Field>()).first {
+            !$0.isLogicallyDeleted && $0.id != excludingID && $0.name == name
+        }
     }
 }

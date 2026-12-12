@@ -26,6 +26,10 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public var latitude: Double?
     public var longitude: Double?
     public var placeID: UUID?
+    /// 開始時に選んだフィールド（釣り場の種類）。Optional のため、
+    /// このキーを含まない旧形式 JSON も合成 Codable の decodeIfPresent で
+    /// そのまま decode できる（テストで担保）。
+    public var fieldID: UUID?
     public var keepLimit: Int?
     public var memo: String
     public var tideSnapshot: TideSnapshot?
@@ -48,7 +52,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
         keepLimit: Int?,
         memo: String,
         tideSnapshot: TideSnapshot?,
-        currentSpeciesID: UUID? = nil
+        currentSpeciesID: UUID? = nil,
+        fieldID: UUID? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -63,6 +68,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         self.latitude = latitude
         self.longitude = longitude
         self.placeID = placeID
+        self.fieldID = fieldID
         self.keepLimit = keepLimit
         self.memo = memo
         self.tideSnapshot = tideSnapshot
@@ -87,7 +93,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             keepLimit: trip.keepLimit,
             memo: trip.memo,
             tideSnapshot: trip.tideSnapshot,
-            currentSpeciesID: trip.currentSpeciesID
+            currentSpeciesID: trip.currentSpeciesID,
+            fieldID: trip.fieldID
         )
     }
 
@@ -101,7 +108,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             keepLimit: keepLimit,
             latitude: latitude,
             longitude: longitude,
-            currentSpeciesID: currentSpeciesID
+            currentSpeciesID: currentSpeciesID,
+            fieldID: fieldID
         )
         apply(to: trip)
         return trip
@@ -121,6 +129,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         trip.latitude = latitude
         trip.longitude = longitude
         trip.placeID = placeID
+        trip.fieldID = fieldID
         trip.keepLimit = keepLimit
         trip.memo = memo
         trip.tideSnapshot = tideSnapshot
@@ -278,6 +287,74 @@ public struct SpeciesDTO: Codable, Sendable, Equatable {
         species.name = name
         species.sortOrder = sortOrder
         species.regionPresetID = regionPresetID
+    }
+}
+
+// MARK: - Field
+
+public struct FieldDTO: Codable, Sendable, Equatable {
+    public var id: UUID
+    public var createdAt: Date
+    public var updatedAt: Date
+    public var isLogicallyDeleted: Bool
+    public var schemaVersion: Int
+    public var name: String
+    public var sortOrder: Int
+    public var presetID: String?
+    /// 潮分析用の種別マッピング。ユーザー追加のフィールドは nil。
+    public var kind: TripKind?
+
+    public init(
+        id: UUID,
+        createdAt: Date,
+        updatedAt: Date,
+        isDeleted: Bool,
+        schemaVersion: Int,
+        name: String,
+        sortOrder: Int,
+        presetID: String?,
+        kind: TripKind? = nil
+    ) {
+        self.id = id
+        self.createdAt = createdAt
+        self.updatedAt = updatedAt
+        self.isLogicallyDeleted = isDeleted
+        self.schemaVersion = schemaVersion
+        self.name = name
+        self.sortOrder = sortOrder
+        self.presetID = presetID
+        self.kind = kind
+    }
+
+    public init(_ field: Field) {
+        self.init(
+            id: field.id,
+            createdAt: field.createdAt,
+            updatedAt: field.updatedAt,
+            isDeleted: field.isLogicallyDeleted,
+            schemaVersion: field.schemaVersion,
+            name: field.name,
+            sortOrder: field.sortOrder,
+            presetID: field.presetID,
+            kind: field.kind
+        )
+    }
+
+    public func makeModel() -> Field {
+        let field = Field(id: id, name: name, sortOrder: sortOrder, presetID: presetID, kind: kind)
+        apply(to: field)
+        return field
+    }
+
+    public func apply(to field: Field) {
+        field.createdAt = createdAt
+        field.updatedAt = updatedAt
+        field.isLogicallyDeleted = isLogicallyDeleted
+        field.schemaVersion = schemaVersion
+        field.name = name
+        field.sortOrder = sortOrder
+        field.presetID = presetID
+        field.kind = kind
     }
 }
 
