@@ -13,6 +13,8 @@ import Foundation
 ///   最長のもの。区間の候補は「開始→初ヒット」「ヒット間」「末ヒット→終了」。
 ///   ヒットが0件の釣行では沈黙を定義しない（nil）。進行中釣行はウィンドウ
 ///   終了を最終ヒット時刻とし、まだ続いている末尾の沈黙は数えない。
+///   ウィンドウ外のヒット（開始前・終了後の事後追加）はウィンドウの端に
+///   丸めて扱い、沈黙がウィンドウの外へ伸びることはない。
 /// - ペース: 開始時刻を起点とする経過1時間の半開区間バケット
 ///   [開始+k時間, 開始+(k+1)時間) ごとのヒット数と累積数。
 ///   0匹のバケットも含めて返す（リズムの提示が目的なので間を落とさない）。
@@ -100,6 +102,23 @@ public enum TripRhythmAnalytics {
             .map(\.caughtAt)
     }
 
+    /// 全ヒットを釣行 ID ごとに1回で振り分けた時刻列（昇順）。
+    /// 釣行横断の集計は釣行ごとに全件走査せず、この辞書を引く
+    /// （既存集計の countByTrip と同じ1回走査方式。レビュー中-4 対応）。
+    private static func hitTimesByTrip(_ hits: [Hit]) -> [UUID: [Date]] {
+        var grouped: [UUID: [Hit]] = [:]
+        for hit in CatchStats.validHits(hits) {
+            grouped[hit.tripID, default: []].append(hit)
+        }
+        return grouped.mapValues { list in
+            list.sorted { lhs, rhs in
+                if lhs.caughtAt != rhs.caughtAt { return lhs.caughtAt < rhs.caughtAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+            .map(\.caughtAt)
+        }
+    }
+
     /// 1釣行のリズムを計算する。
     public static func rhythm(trip: Trip, hits: [Hit]) -> TripRhythm {
         let times = sortedHitTimes(trip: trip, hits: hits)
@@ -138,12 +157,15 @@ public enum TripRhythmAnalytics {
     }
 
     /// 最長の無ヒット区間。同点の場合は最も早い区間を返す。
-    /// 区間の長さは負にならないよう丸める（ウィンドウ外に手動追加された
-    /// ヒットがあっても負の沈黙は作らない）。
+    /// 沈黙は釣行ウィンドウ [開始, 終了] の内側だけで定義するため、
+    /// ウィンドウ外のヒット（開始前・終了後の事後追加）はウィンドウの端に
+    /// 丸めてから区間候補を作る（沈黙がウィンドウの外へ伸びることはない。
+    /// レビュー重大-1 対応）。丸めは単調なので時刻順は保たれる。
     private static func longestSilence(trip: Trip, times: [Date]) -> SilenceSpan? {
         guard !times.isEmpty else { return nil }
         let end = windowEnd(trip: trip, hitTimes: times)
-        let points = [trip.startedAt] + times + [end]
+        let clamped = times.map { min(max($0, trip.startedAt), end) }
+        let points = [trip.startedAt] + clamped + [end]
         var best: SilenceSpan?
         for index in 1..<points.count {
             let span = SilenceSpan(
@@ -184,10 +206,13 @@ public enum TripRhythmAnalytics {
     ) -> [DurationBucket] {
         var counts = [Int](repeating: 0, count: edges.count)
         for duration in durations {
+            // 長さは定義上 0 以上。防御として負値は最小バケットに丸める
+            // （異常値を最大区分へ黙って混ぜない。レビュー小-5 対応）。
+            let value = max(0, duration)
             var index = edges.count - 1
             for candidate in 0..<edges.count {
                 let upper = candidate + 1 < edges.count ? edges[candidate + 1] : nil
-                if duration >= edges[candidate], upper == nil || duration < upper! {
+                if value >= edges[candidate], upper == nil || value < upper! {
                     index = candidate
                     break
                 }
@@ -205,10 +230,11 @@ public enum TripRhythmAnalytics {
 
     /// 全釣行のラッシュ区間の長さ分布。戻り値は常に境界の数（4件）。
     public static func rushDurationDistribution(trips: [Trip], hits: [Hit]) -> [DurationBucket] {
+        let timesByTrip = hitTimesByTrip(hits)
         let durations = trips.flatMap { trip in
             rushIntervals(
                 tripID: trip.id,
-                times: sortedHitTimes(trip: trip, hits: hits)
+                times: timesByTrip[trip.id] ?? []
             ).map(\.duration)
         }
         return bucketize(durations: durations, edges: rushDurationBucketEdges)
@@ -217,8 +243,9 @@ public enum TripRhythmAnalytics {
     /// 釣行ごとの最長沈黙の分布。ヒット0件の釣行（沈黙が定義できない）は
     /// 含めない。戻り値は常に境界の数（4件）。
     public static func longestSilenceDistribution(trips: [Trip], hits: [Hit]) -> [DurationBucket] {
+        let timesByTrip = hitTimesByTrip(hits)
         let durations = trips.compactMap { trip in
-            longestSilence(trip: trip, times: sortedHitTimes(trip: trip, hits: hits))?.duration
+            longestSilence(trip: trip, times: timesByTrip[trip.id] ?? [])?.duration
         }
         return bucketize(durations: durations, edges: silenceBucketEdges)
     }
@@ -249,12 +276,24 @@ public enum TripRhythmAnalytics {
     }
 
     /// バケット列の末尾インデックス。
-    /// ウィンドウの長さから決まる末尾（ちょうど◯時間で終わる釣行では
-    /// その境界のバケットは含めない）と、最終ヒットのバケットの大きい方。
+    /// ウィンドウ終了時刻が属するバケット（終了がちょうど◯時間の境界に
+    /// ある場合は、その境界は次のバケットの開始点なので前のバケット）と、
+    /// 最終ヒットのバケットの大きい方。終了時刻は小数秒を持ちうるため、
+    /// 「1秒引く」ような整数秒前提の丸めはしない（レビュー中-1 対応:
+    /// 3600.5秒の釣行や1秒未満の釣行でも末尾がずれたり負になったりしない）。
     private static func lastBucketIndex(trip: Trip, times: [Date]) -> Int {
         let end = windowEnd(trip: trip, hitTimes: times)
         let duration = end.timeIntervalSince(trip.startedAt)
-        var last = duration > 0 ? Int(((duration - 1) / 3600).rounded(.down)) : 0
+        var last = 0
+        if duration > 0 {
+            let fullHours = duration / 3600
+            last = Int(fullHours.rounded(.down))
+            if fullHours == Double(last) {
+                // ちょうど◯時間で終わる場合は前のバケットが末尾。
+                last -= 1
+            }
+            last = max(last, 0)
+        }
         if let lastHit = times.max() {
             last = max(last, bucketIndex(of: lastHit, startedAt: trip.startedAt))
         }
@@ -264,7 +303,11 @@ public enum TripRhythmAnalytics {
     /// 1釣行のペース。バケットは 0 から末尾まで欠けなく返す
     /// （0匹のバケットも含む）。
     public static func hourlyPace(trip: Trip, hits: [Hit]) -> [HourPace] {
-        let times = sortedHitTimes(trip: trip, hits: hits)
+        pace(trip: trip, times: sortedHitTimes(trip: trip, hits: hits))
+    }
+
+    /// ヒット時刻列が確定している場合のペース計算（横断集計との共用部）。
+    private static func pace(trip: Trip, times: [Date]) -> [HourPace] {
         let last = lastBucketIndex(trip: trip, times: times)
         var counts = [Int](repeating: 0, count: last + 1)
         for time in times {
@@ -282,7 +325,9 @@ public enum TripRhythmAnalytics {
         public var elapsedHour: Int
         /// そのバケットで釣れた全釣行の合計匹数。
         public var totalCount: Int
-        /// そのバケットの開始時点まで釣行が続いていた釣行数。
+        /// そのバケットまで到達した釣行数（釣行ウィンドウがそのバケットに
+        /// 届いた釣行。終了後に事後追加されたヒットがある場合は、その
+        /// ヒットのバケットまで到達したものとして数える）。
         public var tripCount: Int
 
         public init(elapsedHour: Int, totalCount: Int, tripCount: Int) {
@@ -293,14 +338,14 @@ public enum TripRhythmAnalytics {
     }
 
     /// 釣行横断のペース集計。バケットは「いずれかの釣行が到達した範囲」まで。
-    /// 釣行が無ければ空。到達釣行数は各釣行のペース範囲（ウィンドウ終了まで。
-    /// 終了後に事後追加されたヒットがあればそのバケットまで）で数える。
+    /// 釣行が無ければ空。
     public static func elapsedHourTotals(trips: [Trip], hits: [Hit]) -> [ElapsedHourTotal] {
         guard !trips.isEmpty else { return [] }
+        let timesByTrip = hitTimesByTrip(hits)
         var totals: [Int: (total: Int, trips: Int)] = [:]
         var maxBucket = -1
         for trip in trips {
-            let pace = hourlyPace(trip: trip, hits: hits)
+            let pace = pace(trip: trip, times: timesByTrip[trip.id] ?? [])
             guard let last = pace.last else { continue }
             maxBucket = max(maxBucket, last.elapsedHour)
             for bucket in pace {

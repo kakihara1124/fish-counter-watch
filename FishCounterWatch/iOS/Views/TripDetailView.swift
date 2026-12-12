@@ -93,13 +93,17 @@ struct TripDetailView: View {
     // MARK: - 本体
 
     private func detailList(_ trip: Trip) -> some View {
-        List {
+        // リズム集計はカルテ（ラッシュ帯）と「釣行の流れ」の両方で使うため、
+        // ここで1回だけ計算して渡す（二重計算の回避。レビュー中-4 対応）。
+        let detailHits = model.validHits(for: trip.id)
+        let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: detailHits)
+        return List {
             summarySection(trip)
             shareSection(trip)
             placeSection(trip)
             hitsSection(trip)
-            tideSection(trip)
-            rhythmSection(trip)
+            tideSection(trip, rhythm: rhythm)
+            rhythmSection(trip, rhythm: rhythm, hits: detailHits)
             memoSection(trip)
             deleteSection(trip)
         }
@@ -524,7 +528,9 @@ struct TripDetailView: View {
 
     // MARK: - 釣行カルテ（潮汐グラフ。2026-12-11 項目2でフェーズB-2から前倒し）
 
-    private func tideSection(_ trip: Trip) -> some View {
+    private func tideSection(
+        _ trip: Trip, rhythm: TripRhythmAnalytics.TripRhythm
+    ) -> some View {
         Section {
             if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
                 HStack(spacing: 6) {
@@ -552,7 +558,7 @@ struct TripDetailView: View {
                         .phoneListRow()
                 case .loaded:
                     if let firstDay = tideDays.first {
-                        tideCarte(trip, day: firstDay, days: tideDays)
+                        tideCarte(trip, day: firstDay, days: tideDays, rhythm: rhythm)
                     }
                 }
             }
@@ -568,7 +574,10 @@ struct TripDetailView: View {
     /// 合わせて読み込む）。日跨ぎでない釣行は開始日の24時間だけになる。
     /// ヒットは全期間分をプロットする。補間はヒットが属する日の毎時潮位を
     /// 使い、23時台は翌日データがあれば翌日0時の潮位へ向けて補間する。
-    private func tideCarte(_ trip: Trip, day: TideDay, days: [TideDay]) -> some View {
+    private func tideCarte(
+        _ trip: Trip, day: TideDay, days: [TideDay],
+        rhythm: TripRhythmAnalytics.TripRhythm
+    ) -> some View {
         let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
         let rangeEnd = dayStart.addingTimeInterval(Double(days.count) * 24 * 3600)
         // 日ごとの開始時刻と毎時潮位点列（補間の所属日判定にも使う）。
@@ -604,9 +613,7 @@ struct TripDetailView: View {
                 dayStart: slice.start, nextDayFirstLevelCm: nextDayFirstLevel)
         }
         // ラッシュ区間はグラフの背景に帯で重ねる（カルテの磨き込み。
-        // リズム集計は FishingCore の純関数が担い、ここは表示に徹する）。
-        let rhythm = TripRhythmAnalytics.rhythm(
-            trip: trip, hits: model.validHits(for: trip.id))
+        // リズム集計は detailList で1回だけ計算したものを渡してもらう）。
         return Group {
             Chart {
                 ForEach(Array(rhythm.rushes.enumerated()), id: \.offset) { _, rush in
@@ -865,7 +872,10 @@ struct TripDetailView: View {
     /// その釣行のリズム表示。集計は FishingCore の `TripRhythmAnalytics`
     /// （純関数）が担い、ここは表示に徹する。潮データが無くても出るため
     /// 潮汐グラフとは別セクションにし、ゲートは分析と同じプロ条件。
-    private func rhythmSection(_ trip: Trip) -> some View {
+    /// リズム本体は detailList で計算済みのものを受け取る（中-4 対応）。
+    private func rhythmSection(
+        _ trip: Trip, rhythm: TripRhythmAnalytics.TripRhythm, hits: [Hit]
+    ) -> some View {
         Section {
             if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
                 HStack(spacing: 6) {
@@ -877,14 +887,12 @@ struct TripDetailView: View {
                 .foregroundStyle(PhonePalette.textSub)
                 .phoneListRow()
             } else {
-                let hits = model.validHits(for: trip.id)
                 if hits.isEmpty {
                     Text("ヒットが記録されると表示されます")
                         .font(.system(size: 13))
                         .foregroundStyle(PhonePalette.textSub)
                         .phoneListRow()
                 } else {
-                    let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: hits)
                     let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
                     let maxPace = pace.map(\.count).max() ?? 0
 

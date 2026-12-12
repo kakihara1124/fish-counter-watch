@@ -56,6 +56,13 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         }
     }
 
+    /// 開始時刻 + 秒オフセットのヒット列（境界の秒精度ケース用）。
+    private func hits(atOffsetsSeconds offsets: [Int], trip: Trip, from start: Date) -> [Hit] {
+        offsets.map {
+            makeHit(tripID: trip.id, caughtAt: start.addingTimeInterval(Double($0)))
+        }
+    }
+
     // MARK: - 空データ
 
     func testEmptyInputs() {
@@ -135,11 +142,11 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         let start = makeDate(2026, 12, 7, 6)
         let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 12))
         let other = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 12))
-        var hits = hits(atOffsetsMinutes: [0, 5], trip: trip, from: start)
-        hits.append(makeHit(
+        var tripHits = hits(atOffsetsMinutes: [0, 5], trip: trip, from: start)
+        tripHits.append(makeHit(
             tripID: trip.id, caughtAt: start.addingTimeInterval(10 * 60), deleted: true))
-        hits += hits(atOffsetsMinutes: [0, 5, 10], trip: other, from: start)
-        let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: hits)
+        tripHits += hits(atOffsetsMinutes: [0, 5, 10], trip: other, from: start)
+        let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: tripHits)
         XCTAssertTrue(rhythm.rushes.isEmpty, "削除済みと他釣行のヒットは数えない")
     }
 
@@ -150,6 +157,14 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: hits)
         XCTAssertEqual(rhythm.rushes.count, 1)
         XCTAssertEqual(rhythm.rushes[0].startedAt, start)
+    }
+
+    func testRushGapOneSecondOverThresholdBreaks() {
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 12))
+        // 間隔 901秒（15分+1秒）で分断され、どちらのランも3匹に届かない
+        let hits = hits(atOffsetsSeconds: [0, 901, 1800], trip: trip, from: start)
+        XCTAssertTrue(TripRhythmAnalytics.rhythm(trip: trip, hits: hits).rushes.isEmpty)
     }
 
     // MARK: - 沈黙（最長無ヒット区間）
@@ -198,6 +213,59 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         XCTAssertEqual(silence?.endedAt, start.addingTimeInterval(90 * 60))
     }
 
+    func testLongestSilenceDoesNotExtendBeyondTripEnd() {
+        // レビュー重大-1 の再現ケース: 終了後に事後追加されたヒットが
+        // あっても、沈黙は釣行ウィンドウの内側で閉じる。
+        let start = makeDate(2026, 12, 7, 6)
+        let end = makeDate(2026, 12, 7, 7)
+        let trip = makeTrip(startedAt: start, endedAt: end)
+        let hits = [
+            makeHit(tripID: trip.id, caughtAt: makeDate(2026, 12, 7, 6, 10)),
+            makeHit(tripID: trip.id, caughtAt: makeDate(2026, 12, 7, 9, 30)),
+        ]
+        let silence = TripRhythmAnalytics.rhythm(trip: trip, hits: hits).longestSilence
+        XCTAssertEqual(silence?.duration ?? 0, 50 * 60, accuracy: 0.001)
+        XCTAssertEqual(silence?.startedAt, makeDate(2026, 12, 7, 6, 10))
+        XCTAssertEqual(silence?.endedAt, end)
+    }
+
+    func testLongestSilenceDoesNotStartBeforeTripStart() {
+        // 開始前に記録されたヒットがあっても、沈黙は開始時刻から測る。
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 7))
+        let hits = [
+            makeHit(tripID: trip.id, caughtAt: makeDate(2026, 12, 7, 4, 0)),
+            makeHit(tripID: trip.id, caughtAt: makeDate(2026, 12, 7, 6, 50)),
+        ]
+        let silence = TripRhythmAnalytics.rhythm(trip: trip, hits: hits).longestSilence
+        XCTAssertEqual(silence?.duration ?? 0, 50 * 60, accuracy: 0.001)
+        XCTAssertEqual(silence?.startedAt, start)
+    }
+
+    func testLongestSilenceIgnoresDeletedHit() {
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 9))
+        var hits = hits(atOffsetsMinutes: [30, 150], trip: trip, from: start)
+        hits.append(makeHit(
+            tripID: trip.id, caughtAt: start.addingTimeInterval(90 * 60), deleted: true))
+        let silence = TripRhythmAnalytics.rhythm(trip: trip, hits: hits).longestSilence
+        // 削除済みは区間を分断しない: 区間は 30分 / 120分 / 30分 → 120分
+        XCTAssertEqual(silence?.duration ?? 0, 120 * 60, accuracy: 0.001)
+    }
+
+    func testEndedAtBeforeStartedAtIsClamped() {
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 5))
+        let hits = hits(atOffsetsMinutes: [10], trip: trip, from: start)
+        let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: hits)
+        // ウィンドウは [開始, 開始] に丸まり、沈黙は長さ0（負にはならない）
+        XCTAssertEqual(rhythm.longestSilence?.duration ?? -1, 0, accuracy: 0.001)
+        // ペースも落ちない（ヒットのバケット0だけ）
+        let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
+        XCTAssertEqual(pace.count, 1)
+        XCTAssertEqual(pace[0].count, 1)
+    }
+
     // MARK: - ラッシュ区間の長さ分布（釣行横断）
 
     func testRushDurationDistributionBuckets() {
@@ -223,6 +291,20 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         XCTAssertNil(dist[3].upperBound)
     }
 
+    func testRushDurationDistributionUpperBoundaries() {
+        let start = makeDate(2026, 12, 7, 6)
+        // ちょうど20分 → 20〜30分のバケット
+        let tripA = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 12))
+        let hitsA = hits(atOffsetsMinutes: [0, 10, 20], trip: tripA, from: start)
+        // ちょうど30分 → 30分以上のバケット
+        let tripB = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 12))
+        let hitsB = hits(atOffsetsMinutes: [0, 15, 30], trip: tripB, from: start)
+        let dist = TripRhythmAnalytics.rushDurationDistribution(
+            trips: [tripA, tripB], hits: hitsA + hitsB)
+        XCTAssertEqual(dist[2].count, 1, "ちょうど20分は20〜30分")
+        XCTAssertEqual(dist[3].count, 1, "ちょうど30分は30分以上")
+    }
+
     // MARK: - 最長沈黙の分布（釣行横断）
 
     func testLongestSilenceDistributionBuckets() {
@@ -242,6 +324,25 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         XCTAssertEqual(dist[1].count, 0, "30分〜1時間")
         XCTAssertEqual(dist[2].count, 1, "1〜2時間: 90分")
         XCTAssertEqual(dist[3].count, 0, "2時間以上")
+    }
+
+    func testLongestSilenceDistributionBoundaries() {
+        let start = makeDate(2026, 12, 7, 6)
+        // ちょうど30分 → 30分〜1時間のバケット（区間: 15分 / 30分 / 15分）
+        let tripA = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 7))
+        let hitsA = hits(atOffsetsMinutes: [15, 45], trip: tripA, from: start)
+        // ちょうど1時間 → 1〜2時間のバケット（区間: 30分 / 60分 / 30分）
+        let tripB = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 8))
+        let hitsB = hits(atOffsetsMinutes: [30, 90], trip: tripB, from: start)
+        // ちょうど2時間 → 2時間以上のバケット（区間: 30分 / 120分 / 90分）
+        let tripC = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 10))
+        let hitsC = hits(atOffsetsMinutes: [30, 150], trip: tripC, from: start)
+        let dist = TripRhythmAnalytics.longestSilenceDistribution(
+            trips: [tripA, tripB, tripC], hits: hitsA + hitsB + hitsC)
+        XCTAssertEqual(dist[0].count, 0)
+        XCTAssertEqual(dist[1].count, 1, "ちょうど30分は30分〜1時間")
+        XCTAssertEqual(dist[2].count, 1, "ちょうど1時間は1〜2時間")
+        XCTAssertEqual(dist[3].count, 1, "ちょうど2時間は2時間以上")
     }
 
     // MARK: - ペース（釣行単位）
@@ -295,6 +396,38 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         XCTAssertTrue(pace.allSatisfy { $0.count == 0 && $0.cumulativeCount == 0 })
     }
 
+    func testHourlyPaceFractionalSecondDuration() {
+        // レビュー中-1: 終了時刻が小数秒を持つ場合も末尾バケットを落とさない。
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(
+            startedAt: start, endedAt: start.addingTimeInterval(3600.5))
+        let hits = hits(atOffsetsMinutes: [30], trip: trip, from: start)
+        let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
+        XCTAssertEqual(pace.count, 2, "1時間+0.5秒の釣行はバケット2つ")
+        XCTAssertEqual(pace.map(\.count), [1, 0])
+    }
+
+    func testHourlyPaceSubSecondTripDoesNotCrash() {
+        // レビュー中-1: 1秒未満の釣行でも末尾バケットが負にならない。
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(
+            startedAt: start, endedAt: start.addingTimeInterval(0.5))
+        let hits = hits(atOffsetsSeconds: [0], trip: trip, from: start)
+        let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
+        XCTAssertEqual(pace.count, 1)
+        XCTAssertEqual(pace[0].count, 1)
+    }
+
+    func testHourlyPaceActiveTrip() {
+        let start = makeDate(2026, 12, 7, 6)
+        let trip = makeTrip(startedAt: start)  // 進行中
+        let hits = hits(atOffsetsMinutes: [30, 90], trip: trip, from: start)
+        let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
+        // ウィンドウ終了 = 最終ヒット（+90分）→ バケットは2つ
+        XCTAssertEqual(pace.map(\.count), [1, 1])
+        XCTAssertEqual(pace.map(\.cumulativeCount), [1, 2])
+    }
+
     // MARK: - ペース（釣行横断）
 
     func testElapsedHourTotalsAcrossTrips() {
@@ -314,5 +447,16 @@ final class TripRhythmAnalyticsTests: XCTestCase {
         XCTAssertEqual(totals[1].tripCount, 1, "開始2時間目に到達したのは釣行Aだけ")
         XCTAssertEqual(totals[2].totalCount, 0)
         XCTAssertEqual(totals[2].tripCount, 1)
+    }
+
+    func testElapsedHourTotalsWithHitAfterTripEnd() {
+        let start = makeDate(2026, 12, 7, 6)
+        // 1時間の釣行に、終了後（+150分）の事後追加ヒットがある
+        let trip = makeTrip(startedAt: start, endedAt: makeDate(2026, 12, 7, 7))
+        let hits = hits(atOffsetsMinutes: [10, 150], trip: trip, from: start)
+        let totals = TripRhythmAnalytics.elapsedHourTotals(trips: [trip], hits: hits)
+        XCTAssertEqual(totals.count, 3)
+        XCTAssertEqual(totals.map(\.totalCount), [1, 0, 1])
+        XCTAssertEqual(totals[2].tripCount, 1, "事後追加ヒットのバケットまで到達扱い")
     }
 }

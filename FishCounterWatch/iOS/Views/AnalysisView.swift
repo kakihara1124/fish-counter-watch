@@ -24,30 +24,38 @@ struct AnalysisView: View {
             kpiSection
             if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
                 lockedSection
-            } else if summary.tripCount >= 3 {
-                speciesSection
-                monthlySection
-                hourlySection
-                paceSection
-                rushSection
-                silenceSection
-                tideNameSection
-                turningPointSection
-                tidePhaseSection
-                placeSection
-                dailySection
-                similarSection
-                carteSection
-                sizeBestSection
-                tideAttributionSection
             } else {
-                Section {
-                    Text("データが貯まると表示されます（現在 釣行 \(summary.tripCount) 回）")
-                        .font(.system(size: 13))
-                        .foregroundStyle(PhonePalette.textSub)
-                        .phoneListRow()
-                } header: {
-                    Text("内訳").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+                // リズム系（ペース／ラッシュ区間／沈黙時間）とカルテ導線は
+                // 「データが薄い初期でも効く」ことが採用理由（§4.7）のため、
+                // 分布系の「釣行3回以上」ゲートの外に置き、釣行1回から出す
+                // （レビュー中-3 対応）。
+                if summary.tripCount >= 1 {
+                    paceSection
+                    rushSection
+                    silenceSection
+                    carteSection
+                }
+                if summary.tripCount >= 3 {
+                    speciesSection
+                    monthlySection
+                    hourlySection
+                    tideNameSection
+                    turningPointSection
+                    tidePhaseSection
+                    placeSection
+                    dailySection
+                    similarSection
+                    sizeBestSection
+                    tideAttributionSection
+                } else {
+                    Section {
+                        Text("データが貯まると表示されます（現在 釣行 \(summary.tripCount) 回）")
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.textSub)
+                            .phoneListRow()
+                    } header: {
+                        Text("内訳").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+                    }
                 }
             }
         }
@@ -250,6 +258,7 @@ struct AnalysisView: View {
                         label: "開始\(bucket.elapsedHour + 1)時間目",
                         value: bucket.totalCount,
                         maxValue: maxCount,
+                        trailing: "\(bucket.tripCount)回",
                         valueText: "\(bucket.totalCount)匹"
                     )
                     .phoneListRow()
@@ -311,7 +320,7 @@ struct AnalysisView: View {
                         label: Self.durationBucketLabel(bucket),
                         value: bucket.count,
                         maxValue: maxCount,
-                        valueText: "\(bucket.count)回"
+                        valueText: "\(bucket.count)釣行"
                     )
                     .phoneListRow()
                 }
