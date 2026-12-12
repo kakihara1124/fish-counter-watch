@@ -327,8 +327,26 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         }
         XCTAssertTrue(field.waitForExistence(timeout: 10), "作成画面の入力欄が表示されませんでした")
         takeScreenshot(app, name: screenshot)
+        // 作成画面の表示直後は入力 UI の提示準備ができていないことがあるため、
+        // 画面の落ち着きを待ってからフィールドをタップする
+        // （tapSpeciesRow の 1.5s 待ちと同じ作法。初回実装ではこの待ちがなく、
+        // タップしても入力 UI が提示されず typeText が
+        // "no keyboard focus" で失敗した）。
+        Thread.sleep(forTimeInterval: 2)
         field.tap()
-        field.typeText(name)
+        // 入力 UI（シート）の提示を待つ。
+        Thread.sleep(forTimeInterval: 3)
+        takeScreenshot(app, name: "watch-16-create-input-debug")
+        // フォーカスを持つ入力欄があれば（提示されたシート側の欄を含む）
+        // そちらへ、無ければ元のフィールドへ入力する。
+        if field.hasKeyboardFocus {
+            field.typeText(name)
+        } else if let focused = app.textFields.allElementsBoundByIndex
+            .first(where: { $0.hasKeyboardFocus }) {
+            focused.typeText(name)
+        } else {
+            field.typeText(name)
+        }
         let createButton = app.buttons["作成"]
         XCTAssertTrue(createButton.waitForExistence(timeout: 10), "「作成」ボタンが表示されませんでした")
         // 入力が反映され、作成ボタンが有効になるまで待つ。
