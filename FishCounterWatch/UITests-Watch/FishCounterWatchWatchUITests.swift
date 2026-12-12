@@ -188,10 +188,6 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         // 確定直後はサマリー（W4B）: 合計と魚種別内訳が主役（項目17）。
         let done = app.buttons["完了"]
         XCTAssertTrue(done.waitForExistence(timeout: 15), "終了サマリー（W4B）が表示されませんでした")
-        XCTAssertTrue(
-            app.staticTexts["釣果サマリー"].waitForExistence(timeout: 10),
-            "サマリーの見出しが表示されませんでした"
-        )
         // 内訳（サワラ5匹・アジ3匹）が行として出ていること。
         XCTAssertTrue(app.staticTexts["サワラ"].waitForExistence(timeout: 10), "サマリーにサワラの行がありません")
         XCTAssertTrue(app.staticTexts["5匹"].exists, "サマリーにサワラの匹数がありません")
@@ -201,6 +197,11 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         // 内容が下にずれて内訳が写らないため）。
         Thread.sleep(forTimeInterval: 2)
         takeScreenshot(app, name: "watch-10-w4-summary")
+        // 内訳が最初の表示範囲に収まらない場合でも、スクロールで
+        // 目視確認できることを写しておく。
+        app.swipeUp()
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "watch-11-w4-summary-scrolled")
         done.tap()
         XCTAssertTrue(
             app.buttons["釣行スタート"].waitForExistence(timeout: 15),

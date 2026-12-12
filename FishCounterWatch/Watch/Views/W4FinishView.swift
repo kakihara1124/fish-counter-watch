@@ -14,7 +14,7 @@ struct W4FinishView: View {
                 VStack(spacing: 8) {
                     VStack(spacing: 0) {
                         Text("\(session.totalCount)")
-                            .font(.system(size: 52, weight: .black))
+                            .font(.system(size: 44, weight: .black))
                             .monospacedDigit()
                             .foregroundStyle(palette.textPrimary)
                         Text("匹（合計）")
@@ -83,6 +83,10 @@ struct W4FinishView: View {
 /// 終了時に「アジ 何匹、サワラ 何匹」がすぐ目に入るようにするための画面。
 /// 表示内容は確定時点の控え（`finishSummary`）を使うため、確定後に
 /// 釣行データがクリアされても崩れない。
+/// 小さい Watch では合計＋内訳が最初の表示範囲に収まりにくいため、
+/// 見出しは置かず、合計の数字も W4 と揃えて 44pt に抑え、内訳が
+/// できるだけスクロールなしで目に入る寸法にしている（魚種が多い
+/// 釣行では従来どおりスクロールで全行見られる）。
 struct W4SummaryView: View {
     var session: WatchSessionModel
 
@@ -91,21 +95,17 @@ struct W4SummaryView: View {
         let summary = session.finishSummary
         VStack(spacing: 0) {
             ScrollView {
-                VStack(spacing: 8) {
-                    Text("釣果サマリー")
-                        .font(.system(size: 13, weight: .semibold))
-                        .foregroundStyle(palette.textSub)
-                        .padding(.top, 4)
-
+                VStack(spacing: 6) {
                     VStack(spacing: 0) {
                         Text("\(summary?.total ?? 0)")
-                            .font(.system(size: 52, weight: .black))
+                            .font(.system(size: 44, weight: .black))
                             .monospacedDigit()
                             .foregroundStyle(palette.textPrimary)
                         Text("匹（合計）")
                             .font(.system(size: 12))
                             .foregroundStyle(palette.textSub)
                     }
+                    .padding(.top, 4)
 
                     if let rows = summary?.rows, !rows.isEmpty {
                         VStack(spacing: 0) {
@@ -120,7 +120,7 @@ struct W4SummaryView: View {
                                         .monospacedDigit()
                                         .foregroundStyle(palette.textPrimary)
                                 }
-                                .padding(.vertical, 6)
+                                .padding(.vertical, 5)
                                 Divider()
                                     .overlay(palette.border)
                             }
