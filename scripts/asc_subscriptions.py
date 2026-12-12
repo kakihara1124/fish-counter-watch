@@ -130,13 +130,10 @@ class Client:
             nxt = (data.get("links") or {}).get("next")
             if not nxt:
                 return items, True
-            # links.next is a full URL; re-issue against its query string
+            # links.next is a full URL whose path already includes /v1 or /v2;
+            # request() prepends BASE, so keep the path as-is.
             parsed = urllib.parse.urlparse(nxt)
-            path = parsed.path.replace("/v1", "", 1) if parsed.path.startswith("/v1/") else parsed.path
-            # Keep version prefix handling simple: use absolute path from URL
             path = parsed.path
-            if path.startswith("/v1/") or path.startswith("/v2/"):
-                path = path[3:]
             url_params = dict(urllib.parse.parse_qsl(parsed.query))
 
 
@@ -211,16 +208,13 @@ def main():
     if any(l["attributes"].get("locale") in (GROUP_LOCALE, "ja_JP") for l in glocs):
         print("Group localization ja: EXISTS (skip)")
     elif create:
-        created = post(c, "subscriptionGroupLocalization (v2)", "/v2/subscriptionGroupLocalizations",
-                       "subscriptionGroupLocalizations",
-                       {"locale": GROUP_LOCALE, "name": GROUP_DISPLAY_NAME},
-                       {"subscriptionGroup": rel("subscriptionGroups", group_id)})
-        if created is None:
-            print("  -> retrying group localization via v1 endpoint")
-            post(c, "subscriptionGroupLocalization (v1)", "/v1/subscriptionGroupLocalizations",
-                 "subscriptionGroupLocalizations",
-                 {"locale": GROUP_LOCALE, "name": GROUP_DISPLAY_NAME},
-                 {"subscriptionGroup": rel("subscriptionGroups", group_id)})
+        # NOTE: the v2 localization endpoints require a 'version' relationship
+        # (HTTP 409 ENTITY_ERROR.RELATIONSHIP.REQUIRED, verified 2026-12-12);
+        # the v1 endpoint accepts the group relationship and works.
+        post(c, "subscriptionGroupLocalization (v1)", "/v1/subscriptionGroupLocalizations",
+             "subscriptionGroupLocalizations",
+             {"locale": GROUP_LOCALE, "name": GROUP_DISPLAY_NAME},
+             {"subscriptionGroup": rel("subscriptionGroups", group_id)})
     else:
         print("Group localization ja: MISSING (check mode)")
 
@@ -253,16 +247,11 @@ def main():
         if any(l["attributes"].get("locale") in (GROUP_LOCALE, "ja_JP") for l in locs):
             print("  localization ja: EXISTS (skip)")
         elif create:
-            created = post(c, f"subscriptionLocalization (v2) {p['productId']}", "/v2/subscriptionLocalizations",
-                           "subscriptionLocalizations",
-                           {"locale": GROUP_LOCALE, "name": p["display_name"], "description": p["description"]},
-                           {"subscription": rel("subscriptions", sub_id)})
-            if created is None:
-                print("  -> retrying subscription localization via v1 endpoint")
-                post(c, f"subscriptionLocalization (v1) {p['productId']}", "/v1/subscriptionLocalizations",
-                     "subscriptionLocalizations",
-                     {"locale": GROUP_LOCALE, "name": p["display_name"], "description": p["description"]},
-                     {"subscription": rel("subscriptions", sub_id)})
+            # v1 endpoint: see group-localization note above (v2 needs 'version').
+            post(c, f"subscriptionLocalization (v1) {p['productId']}", "/v1/subscriptionLocalizations",
+                 "subscriptionLocalizations",
+                 {"locale": GROUP_LOCALE, "name": p["display_name"], "description": p["description"]},
+                 {"subscription": rel("subscriptions", sub_id)})
         else:
             print("  localization ja: MISSING (check mode)")
 
