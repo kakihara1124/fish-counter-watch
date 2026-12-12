@@ -78,7 +78,7 @@ struct SettingsView: View {
             }
             .phoneListRow()
         } header: {
-            Text("魚種マスタ").foregroundStyle(PhonePalette.textSub)
+            Text("魚種マスタ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("名前の変更は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。並び順は Watch の魚種リストにも反映されます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -179,7 +179,7 @@ struct SettingsView: View {
             }
             .phoneListRow()
         } header: {
-            Text("フィールドマスタ").foregroundStyle(PhonePalette.textSub)
+            Text("フィールドマスタ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("名前の変更は過去の記録にも反映されます。削除しても過去の記録の表示は残ります。Watchの開始画面で釣行ごとに選べます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -275,7 +275,7 @@ struct SettingsView: View {
                 .phoneListRow()
             }
         } header: {
-            Text("キープ上限").foregroundStyle(PhonePalette.textSub)
+            Text("キープ上限").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("OFFではWatchに表示されません。ONにするとWatchの開始画面に表示され、釣行ごとに切り替えられます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -301,7 +301,7 @@ struct SettingsView: View {
             .pickerStyle(.segmented)
             .phoneListRow()
         } header: {
-            Text("表示・単位").foregroundStyle(PhonePalette.textSub)
+            Text("表示・単位").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("サイズの保存データはcmで保持し、表示と入力だけを切り替えます。夜間モードは Watch の表示にも反映されます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -372,7 +372,7 @@ struct SettingsView: View {
                     .phoneListRow()
             }
         } header: {
-            Text("プラン").foregroundStyle(PhonePalette.textSub)
+            Text("プラン").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("全員プロでスタートし、最初の1ヶ月はプロ機能を無料で使えます（課金登録は不要です）。1ヶ月後にプランを選ぶまでは課金されません。購入したプランは期間終了の24時間前までに解約しない限り自動更新され、Apple IDに課金されます。解約・変更は「サブスクリプションを管理」からいつでもできます。")
                 .foregroundStyle(PhonePalette.textSub)
@@ -457,7 +457,7 @@ struct SettingsView: View {
             }
             if let startupError = model.startupError {
                 Text("ストアを開けなかったため、記録は保存されません（\(startupError)）")
-                    .font(.caption)
+                    .font(.system(size: 12))
                     .foregroundStyle(PhonePalette.danger)
                     .phoneListRow()
             }
@@ -552,7 +552,7 @@ struct SettingsView: View {
                     .phoneListRow()
             }
         } header: {
-            Text("データ").foregroundStyle(PhonePalette.textSub)
+            Text("データ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
             Text("データは端末内とiCloudに保存します。サーバーは使いません。書き出しに GPS 座標は含まれません（場所は名前のみ）。")
                 .foregroundStyle(PhonePalette.textSub)

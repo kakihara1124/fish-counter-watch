@@ -101,6 +101,14 @@ enum PhoneType {
         }
     }
 
+    /// バー行の値に添える補助表記（例: "80%" や "3回"。現行 11pt）。
+    static var barTrailing: Font {
+        switch variant {
+        case .current, .standard: .system(size: 11)
+        case .instrument: .system(size: 10, weight: .semibold)
+        }
+    }
+
     // MARK: - 見出し
 
     /// ホームのカード見出し（現行 15pt / bold）。
@@ -117,12 +125,18 @@ enum PhoneType {
         variant == .instrument ? 1.2 : 0
     }
 
-    /// 分析のセクション見出し。現行は List のデフォルト任せ（nil = 指定なし）。
-    /// 案2は heavy で階層を強め、案3は小さめ＋字間広めにする。
+    /// セクション見出し（アプリ共通）。現行は List のデフォルト任せ
+    /// （nil = 指定なし）。案2はカード見出し（15pt heavy）と同寸の
+    /// heavy で全タブに統一し、案3は小さめ＋字間広めにする。
+    /// 2026-12-12 の統一感見直しで、案2を 13pt → 15pt に引き上げ、
+    /// 分析だけでなく設定・履歴・詳細の全セクション見出しを
+    /// `phoneSectionHeader()` 経由に統一した（それまでは分析以外が
+    /// システム既定の大きな書式で、タブを切り替えると見出しの
+    /// 大きさが変わって見えた。実機フィードバックの見出し指摘）。
     static var sectionHeader: Font? {
         switch variant {
         case .current: nil
-        case .standard: .system(size: 13, weight: .heavy)
+        case .standard: .system(size: 15, weight: .heavy)
         case .instrument: .system(size: 11, weight: .bold)
         }
     }
@@ -158,7 +172,7 @@ enum PhoneType {
     }
 }
 
-/// 分析のセクション見出し用スタイル。案1（旧）では何も指定せず、
+/// セクション見出し用スタイル（全タブ共通）。案1（旧）では何も指定せず、
 /// List のデフォルト表示をそのまま使う。
 struct PhoneSectionHeaderStyle: ViewModifier {
     func body(content: Content) -> some View {

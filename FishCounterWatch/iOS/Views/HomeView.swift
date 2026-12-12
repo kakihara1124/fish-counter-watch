@@ -14,7 +14,7 @@ struct HomeView: View {
             VStack(spacing: 12) {
                 if let startupError = model.startupError {
                     Text("ストアを開けなかったため、記録は保存されません（\(startupError)）")
-                        .font(.caption)
+                        .font(.system(size: 12))
                         .foregroundStyle(PhonePalette.danger)
                         .phoneCard()
                 }

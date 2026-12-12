@@ -94,11 +94,13 @@ struct AnalysisView: View {
                 kpiCell("総匹数", "\(summary.totalCount)", "匹")
             }
             .phoneListRow()
+            .listRowSeparator(.hidden)
             HStack(spacing: 12) {
                 kpiCell("1回平均", String(format: "%.1f", summary.averagePerTrip), "匹")
                 kpiCell("自己ベスト", "\(summary.bestTripCount)", "匹")
             }
             .phoneListRow()
+            .listRowSeparator(.hidden)
         } header: {
             Text("実績").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
@@ -106,7 +108,10 @@ struct AnalysisView: View {
 
     private func kpiCell(_ label: String, _ value: String, _ unit: String) -> some View {
         // 箱の中に箱を入れない（E案・原則2）: セルに面色の小カードは付けず、
-        // セクションの面の上に直接置き、下の 1px 罫線だけで区切る。
+        // セクションの面の上に直接置く。カード内の横区切り線は付けない
+        // （2026-12-12 実機フィードバック項目18: 以前はセルの下線と
+        // 行の区切り線が重なり、真ん中に線が二重に見えた。ユーザー指示で
+        // 実績カード内の横線は全て無しに統一）。
         VStack(alignment: .leading, spacing: 2) {
             Text(label)
                 .font(PhoneType.label)
@@ -126,11 +131,6 @@ struct AnalysisView: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.vertical, 8)
-        .overlay(alignment: .bottom) {
-            Rectangle()
-                .fill(PhonePalette.border)
-                .frame(height: 1)
-        }
     }
 
     // MARK: - 魚種別

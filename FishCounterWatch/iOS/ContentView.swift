@@ -15,11 +15,18 @@ import SwiftUI
 ///
 /// タブバーは自前実装（2026-12-12、E案・原則6「標準部品をそのまま
 /// 出さない」）: iOS 26 の浮いたカプセル型タブバー＋選択中ピルは使わず、
-/// 地に固定したフラットなバーにし、選択中は緑の文字・アイコンだけで示す。
+/// 地に固定したフラットなバーにし、選択中は銀青の文字・アイコンだけで示す。
 /// システムのタブバーは `.toolbarVisibility(.hidden, for: .tabBar)` で隠し、
 /// 選択状態は `TabView(selection:)` で管理する。コンテンツ側はバーの
 /// 高さ分の下部パディングでバーの下に潜らないようにする（かつての
 /// 「バー帯域にコンテンツを描かない」対策を自前バーの寸法で引き継ぐ）。
+///
+/// バーの下端はセーフエリア（ホームインジケータ帯域）まで面色が届く。
+/// バー本体の高さにインジケータ帯域ぶんのスペーサーを足すと、帯域は
+/// バーの地で埋まるうえにスペーサーと二重計上になり、ラベルの下に
+/// 大きな空白が空いて「浮いて」見える（2026-12-12 実機フィードバック
+/// 項目17）。スペーサーは置かず、帯域ぶんはセーフエリア側の広がりに
+/// 任せる（空白は標準タブバーと同じインジケータ帯域のみになる）。
 struct ContentView: View {
     @Environment(AppModel.self) private var appModel
     @State private var model: PhoneModel?
@@ -28,8 +35,9 @@ struct ContentView: View {
     /// 自前タブバーの高さ（ホームインジケータ分を除く）。
     private let tabBarHeight: CGFloat = 54
     /// コンテンツがバーの下に潜らないための下部パディング
-    /// （バー本体＋ホームインジケータ帯域＋わずかな余白）。
-    private let tabBarClearance: CGFloat = 92
+    /// （バー本体 54＋罫線 1＋バー上端との余白 9。セーフエリア基準で
+    /// 数えるため、インジケータ帯域ぶんはここに含めない）。
+    private let tabBarClearance: CGFloat = 64
 
     private let tabs: [(label: String, systemImage: String)] = [
         ("ホーム", "house.fill"),
@@ -93,8 +101,9 @@ struct ContentView: View {
                 }
             }
             .frame(height: tabBarHeight)
-            // ホームインジケータの帯域もバーの地で埋める
-            Color.clear.frame(height: 28)
+            // ホームインジケータの帯域はスペーサーで埋めない（項目17:
+            // 二重計上でラベル下に大きな空白が空く）。帯域ぶんは
+            // バーの地（背景）がセーフエリア側へ広がって埋める。
         }
         .background(PhonePalette.surface)
     }

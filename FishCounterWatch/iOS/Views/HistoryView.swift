@@ -42,6 +42,7 @@ struct HistoryView: View {
                     }
                 } header: {
                     Text("釣行 \(model.trips.count) 件")
+                        .phoneSectionHeader()
                         .foregroundStyle(PhonePalette.textSub)
                 } footer: {
                     if model.trips.contains(where: { model.isTripLocked($0) }) {
@@ -126,19 +127,23 @@ struct ManualTripFormView: View {
     var body: some View {
         NavigationStack {
             Form {
-                Section("日時") {
+                Section {
                     DatePicker("開始", selection: $startedAt, displayedComponents: [.date, .hourAndMinute])
                     DatePicker("終了", selection: $endedAt, in: startedAt..., displayedComponents: [.date, .hourAndMinute])
+                } header: {
+                    Text("日時").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
-                Section("種別") {
+                Section {
                     Picker("種別", selection: $kind) {
                         ForEach(TripKind.allCases, id: \.self) { kind in
                             Text(kind.phoneLabel).tag(kind)
                         }
                     }
                     .pickerStyle(.segmented)
+                } header: {
+                    Text("種別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
-                Section("場所") {
+                Section {
                     Picker("場所", selection: $placeChoice) {
                         Text("未設定").tag(PlaceChoice.none)
                         ForEach(model.places, id: \.id) { place in
@@ -149,8 +154,10 @@ struct ManualTripFormView: View {
                     if placeChoice == .new {
                         TextField("場所名（例: 東京湾・タイ船）", text: $newPlaceName)
                     }
+                } header: {
+                    Text("場所").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
-                Section("匹数") {
+                Section {
                     Stepper(value: $count, in: 0...999) {
                         HStack {
                             Text("匹数")
@@ -169,6 +176,8 @@ struct ManualTripFormView: View {
                             }
                         }
                     }
+                } header: {
+                    Text("匹数").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
                 }
             }
             .navigationTitle("釣行を記録する")

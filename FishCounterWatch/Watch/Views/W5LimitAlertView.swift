@@ -8,18 +8,19 @@ struct W5LimitAlertView: View {
     var session: WatchSessionModel
 
     var body: some View {
+        let palette = session.palette
         ZStack {
-            Color(fcHex: 0x140402, opacity: 0.93)
+            palette.alertScrim
                 .ignoresSafeArea()
             VStack(spacing: 10) {
                 Text("上限に\n到達しました")
                     .font(.system(size: 25, weight: .black))
-                    .foregroundStyle(Color(fcHex: 0xFF7A6E))
+                    .foregroundStyle(palette.alertTitle)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
                 Text("キープ上限 \(session.trip?.keepLimit ?? 0)匹 に達しました。\nこれ以降はリリースが基本です。")
                     .font(.system(size: 13))
-                    .foregroundStyle(Color(fcHex: 0xF0D9D5))
+                    .foregroundStyle(palette.alertText)
                     .multilineTextAlignment(.center)
                     .lineSpacing(4)
                 Button {
@@ -27,10 +28,10 @@ struct W5LimitAlertView: View {
                 } label: {
                     Text("カウントをつづける")
                         .font(.system(size: 15, weight: .heavy))
-                        .foregroundStyle(Color(fcHex: 0x241300))
+                        .foregroundStyle(palette.onWarnText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Color(fcHex: 0xE8B34B), in: Capsule())
+                        .background(palette.alertActionFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
                 Button {
@@ -38,10 +39,10 @@ struct W5LimitAlertView: View {
                 } label: {
                     Text("釣行を終了する")
                         .font(.system(size: 15, weight: .heavy))
-                        .foregroundStyle(Color(fcHex: 0xEDF1F3))
+                        .foregroundStyle(palette.alertSecondaryText)
                         .frame(maxWidth: .infinity)
                         .padding(.vertical, 11)
-                        .background(Color(fcHex: 0x252F37), in: Capsule())
+                        .background(palette.alertSecondaryFill, in: Capsule())
                 }
                 .buttonStyle(.plain)
             }

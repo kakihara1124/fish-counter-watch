@@ -118,7 +118,7 @@ struct W2CounterView: View {
                 VStack {
                     Text(message)
                         .font(.system(size: 16, weight: .black))
-                        .foregroundStyle(Color(fcHex: 0x241A00))
+                        .foregroundStyle(palette.onWarnText)
                         .padding(.horizontal, 16)
                         .padding(.vertical, 8)
                         .background(palette.warn, in: Capsule())

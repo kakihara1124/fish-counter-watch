@@ -109,7 +109,8 @@ struct TripDetailView: View {
                     .foregroundStyle(PhonePalette.textSub)
                 HStack(alignment: .firstTextBaseline, spacing: 2) {
                     Text("\(model.totalCount(for: trip))")
-                        .font(.system(size: 44, weight: .black))
+                        .font(PhoneType.heroNumber)
+                        .tracking(PhoneType.heroNumberTracking)
                         .monospacedDigit()
                         .foregroundStyle(PhonePalette.text)
                     Text("匹")
@@ -236,7 +237,7 @@ struct TripDetailView: View {
                 .phoneListRow()
             }
         } header: {
-            Text("釣果の共有").foregroundStyle(PhonePalette.textSub)
+            Text("釣果の共有").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -334,7 +335,7 @@ struct TripDetailView: View {
                     .phoneListRow()
             }
         } header: {
-            Text("場所").foregroundStyle(PhonePalette.textSub)
+            Text("場所").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -370,7 +371,7 @@ struct TripDetailView: View {
                 addHitForm(trip)
             }
         } header: {
-            Text("ヒット記録（\(hits.count) 件）").foregroundStyle(PhonePalette.textSub)
+            Text("ヒット記録（\(hits.count) 件）").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -546,7 +547,7 @@ struct TripDetailView: View {
                 }
             }
         } header: {
-            Text("潮汐グラフ").foregroundStyle(PhonePalette.textSub)
+            Text("潮汐グラフ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -848,7 +849,7 @@ struct TripDetailView: View {
                 .phoneListRow()
             }
         } header: {
-            Text("メモ").foregroundStyle(PhonePalette.textSub)
+            Text("メモ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
@@ -911,6 +912,7 @@ struct SizeEditView: View {
                     }
                 } header: {
                     Text("サイズ（\(sizeUnit.symbol)）")
+                        .phoneSectionHeader()
                         .foregroundStyle(PhonePalette.textSub)
                 }
                 if hit.sizeCm != nil {

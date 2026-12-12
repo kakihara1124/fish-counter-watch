@@ -85,7 +85,7 @@ struct FlatBarRow: View {
                 }
                 if let trailing {
                     Text(trailing)
-                        .font(.system(size: 11))
+                        .font(PhoneType.barTrailing)
                         .foregroundStyle(PhonePalette.textSub)
                 }
             }

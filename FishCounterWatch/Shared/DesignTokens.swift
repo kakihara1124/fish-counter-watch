@@ -67,6 +67,25 @@ struct WatchPalette {
     var stepperFill: Color { isNight ? Color(fcHex: 0x33120E) : Color(fcHex: 0x252F37) }
     /// 進捗バーの溝。
     var progressTrack: Color { isNight ? Color(fcHex: 0x260B09) : Color(fcHex: 0x252F37) }
+    /// 琥珀（注意色）の地に載せる濃色テキスト。W2 の節目フラッシュと
+    /// W5 の主ボタンで共用する（2026-12-12 統一感見直しで、それまで
+    /// 画面ごとに 0x241A00 / 0x241300 と分かれていた同役の色を一本化）。
+    var onWarnText: Color { Color(fcHex: 0x241A00) }
+    /// W5 上限アラートのスクリム（背面を覆う暗色）。アラートは
+    /// 「上限到達」という状態表示のため昼夜で色を変えず、専用トークン
+    /// として固定する（従来は W5 内に直書きだった色を集約）。
+    var alertScrim: Color { Color(fcHex: 0x140402, opacity: 0.93) }
+    /// W5 の見出し（明るい赤橙。固定）。
+    var alertTitle: Color { Color(fcHex: 0xFF7A6E) }
+    /// W5 の本文（固定）。
+    var alertText: Color { Color(fcHex: 0xF0D9D5) }
+    /// W5 の主ボタンの地（琥珀。昼のパレットの warn と同値だが、
+    /// アラートとしては昼夜とも固定）。
+    var alertActionFill: Color { Color(fcHex: 0xE8B34B) }
+    /// W5 の副ボタンの地（固定）。
+    var alertSecondaryFill: Color { Color(fcHex: 0x252F37) }
+    /// W5 の副ボタンの文字（固定）。
+    var alertSecondaryText: Color { Color(fcHex: 0xEDF1F3) }
 
     /// 上限の進捗バーの色（状態連動）。
     func progressColor(status: KeepLimitStatus) -> Color {
