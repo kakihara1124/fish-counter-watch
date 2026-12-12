@@ -307,6 +307,26 @@ final class FishCounterWatchWatchUITests: XCTestCase {
         return false
     }
 
+    /// 魚種リスト末尾の「戻る」行までスクロールしてタップする。
+    /// 作成画面から戻るとリストは先頭位置で再表示されるため、
+    /// 「新規作成」行と同じく送りながら探す必要がある。
+    private func tapSpeciesListBackRow(_ app: XCUIApplication) {
+        let backButton = app.buttons["戻る"]
+        for _ in 0..<12 {
+            if backButton.exists && backButton.isHittable {
+                backButton.tap()
+                return
+            }
+            app.swipeUp()
+            Thread.sleep(forTimeInterval: 0.6)
+        }
+        XCTAssertTrue(
+            backButton.exists && backButton.isHittable,
+            "魚種リストに「戻る」行が見つかりませんでした"
+        )
+        backButton.tap()
+    }
+
     /// 「新規作成」行から作成画面を開き、要素を確認してから
     /// 「キャンセル」で遷移元のリストへ戻る。
     ///
@@ -376,9 +396,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "キャンセル後に W1B へ戻りませんでした"
         )
         // 「戻る」で W1 に戻る。
-        let backButton = app.buttons["戻る"]
-        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "W1B に「戻る」行がありません")
-        backButton.tap()
+        tapSpeciesListBackRow(app)
         XCTAssertTrue(
             app.buttons["釣行スタート"].waitForExistence(timeout: 15),
             "W1 へ戻りませんでした"
@@ -408,10 +426,7 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "キャンセル後に W3 へ戻りませんでした"
         )
         // 「戻る」で W2 に戻り、釣行が続いている（合計1匹のまま）。
-        let backButton = app.buttons["戻る"]
-        XCTAssertTrue(backButton.waitForExistence(timeout: 10), "W3 に「戻る」行がありません")
-        // リストは末尾（新規作成・戻る）まで送られた状態なので、そのまま押せる。
-        backButton.tap()
+        tapSpeciesListBackRow(app)
         XCTAssertTrue(
             plusOneButton(app, total: 1).waitForExistence(timeout: 15),
             "W2 へ戻りませんでした"
