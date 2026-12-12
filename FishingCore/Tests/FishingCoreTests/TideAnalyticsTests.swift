@@ -165,6 +165,71 @@ final class TideAnalyticsTests: XCTestCase {
             result.first { $0.eventKind == .high && $0.offsetHour == 0 }!.count, 1)
     }
 
+    /// 小-1: バケットは半開区間（下限含む・上限含まない）。
+    /// +30分ちょうどは +1、−30分ちょうどは 0、−210分は −3、+210分は範囲外。
+    func testTurningPointBucketBoundariesAreHalfOpen() {
+        let trip = makeTrip(startedAt: makeDate(2026, 12, 7, 2), snapshot: standardSnapshot())
+        let hits = [
+            // 満潮 09:00 のちょうど+30分 → バケット +1
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 9, 30)),
+            // 満潮 09:00 のちょうど−30分 → バケット 0
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 8, 30)),
+            // 干潮 03:00 のちょうど−210分（前日23:30）→ バケット −3
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 6, 23, 30)),
+            // 満潮 21:00 のちょうど+210分（翌日00:30）→ 範囲外
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 8, 0, 30)),
+        ]
+        let result = TideAnalytics.turningPointDistribution(trips: [trip], hits: hits)
+        func count(_ kind: TideEventKind, _ offset: Int) -> Int {
+            result.first { $0.eventKind == kind && $0.offsetHour == offset }!.count
+        }
+        XCTAssertEqual(count(.high, 1), 1, "+30分ちょうどは +1")
+        XCTAssertEqual(count(.high, 0), 1, "−30分ちょうどは 0")
+        XCTAssertEqual(count(.low, -3), 1, "−210分は −3")
+        XCTAssertEqual(result.reduce(0) { $0 + $1.count }, 3, "+210分は範囲外")
+        XCTAssertEqual(
+            TideAnalytics.turningPointOutOfRangeCount(trips: [trip], hits: hits), 1)
+    }
+
+    /// 中-2: 範囲外件数はイベントがある釣行の範囲外ヒットだけを数え、
+    /// イベントなし・pond は数えない。
+    func testTurningPointOutOfRangeCount() {
+        let snapshot = TideSnapshot(
+            stationID: "QS", highTide1: makeDate(2026, 12, 7, 9), tideName: "大潮")
+        let trip = makeTrip(startedAt: makeDate(2026, 12, 7, 2), snapshot: snapshot)
+        let eventless = makeTrip(
+            startedAt: makeDate(2026, 12, 7, 2),
+            snapshot: TideSnapshot(stationID: "QS", tideName: "大潮"))
+        let pond = makeTrip(
+            startedAt: makeDate(2026, 12, 7, 2), kind: .pond, snapshot: standardSnapshot())
+        let hits = [
+            // 11時間後 → 範囲外として数える
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 20)),
+            // 範囲内は数えない
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 9, 20)),
+            // イベントなしは「範囲外」ではなく材料なし → 数えない
+            makeTimedHit(tripID: eventless.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 20)),
+            // pond は数えない
+            makeTimedHit(tripID: pond.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 20)),
+        ]
+        XCTAssertEqual(
+            TideAnalytics.turningPointOutOfRangeCount(
+                trips: [trip, eventless, pond], hits: hits), 1)
+    }
+
+    /// 小-2: 同一 ID の Trip が重複して渡されてもクラッシュしない。
+    func testTurningPointAndMatrixTolerateDuplicateTripIDs() {
+        let trip = makeTrip(startedAt: makeDate(2026, 12, 7, 2), snapshot: standardSnapshot())
+        let hits = [
+            makeTimedHit(tripID: trip.id, speciesID: sawara, caughtAt: makeDate(2026, 12, 7, 9, 10)),
+        ]
+        let distribution = TideAnalytics.turningPointDistribution(
+            trips: [trip, trip], hits: hits)
+        XCTAssertEqual(distribution.reduce(0) { $0 + $1.count }, 1)
+        let matrix = TideAnalytics.tidePhaseHourlyMatrix(trips: [trip, trip], hits: hits)
+        XCTAssertEqual(matrix.flatMap(\.hourlyCounts).reduce(0, +), 1)
+    }
+
     func testTurningPointDistributionExcludesPondAndEventless() {
         let pond = makeTrip(
             startedAt: makeDate(2026, 12, 7, 2), kind: .pond, snapshot: standardSnapshot())
@@ -194,6 +259,23 @@ final class TideAnalyticsTests: XCTestCase {
         // スナップショット無し = 判定不能
         let bare = makeTrip(startedAt: makeDate(2026, 12, 7, 2))
         XCTAssertEqual(TideAnalytics.tidePhase(at: makeDate(2026, 12, 7, 6), trip: bare), .unknown)
+    }
+
+    /// 小-3: ヒットが満干潮時刻ちょうど、または前後イベントが同種の場合は判定不能。
+    func testTidePhaseBoundariesAreUnknown() {
+        let trip = makeTrip(startedAt: makeDate(2026, 12, 7, 2), snapshot: standardSnapshot())
+        // 満潮 09:00 ちょうど: previous と next が同一イベントになり判定不能
+        XCTAssertEqual(TideAnalytics.tidePhase(at: makeDate(2026, 12, 7, 9), trip: trip), .unknown)
+        XCTAssertEqual(TideAnalytics.tidePhase(at: makeDate(2026, 12, 7, 3), trip: trip), .unknown)
+        // 満潮→満潮（スナップショットの欠けで起こりうる同種区間）も判定不能
+        let highOnly = makeTrip(
+            startedAt: makeDate(2026, 12, 7, 2),
+            snapshot: TideSnapshot(
+                stationID: "QS",
+                highTide1: makeDate(2026, 12, 7, 9),
+                highTide2: makeDate(2026, 12, 7, 21),
+                tideName: "大潮"))
+        XCTAssertEqual(TideAnalytics.tidePhase(at: makeDate(2026, 12, 7, 12), trip: highOnly), .unknown)
     }
 
     func testTidePhaseHourlyMatrix() {
@@ -300,6 +382,24 @@ final class TideAnalyticsTests: XCTestCase {
         XCTAssertEqual(result[0].kind, .boat)
     }
 
+    /// 小-7: フィールド種別が pond の釣行は similarTrips からも除外する。
+    func testSimilarTripsExcludesPondFieldTrips() {
+        let pondFieldID = UUID()
+        let reference = makeTrip(startedAt: makeDate(2026, 12, 11, 6), snapshot: standardSnapshot())
+        let sameBoth = makeTrip(startedAt: makeDate(2026, 12, 7, 6), snapshot: standardSnapshot())
+        let pondField = makeTrip(
+            startedAt: makeDate(2026, 12, 8, 6), kind: .boat,
+            fieldID: pondFieldID, snapshot: standardSnapshot())
+        let pondKind = makeTrip(
+            startedAt: makeDate(2026, 12, 9, 6), kind: .pond, snapshot: standardSnapshot())
+        let result = TideAnalytics.similarTrips(
+            reference: reference,
+            trips: [reference, sameBoth, pondField, pondKind],
+            hits: [], pondFieldIDs: [pondFieldID])
+        XCTAssertEqual(result.map(\.tripID), [sameBoth.id],
+                       "pond（フィールド種別・kind とも）は含めない。pondKind は種別不一致でもある")
+    }
+
     func testSimilarTripsWithoutReferenceTideNameMatchesKindOnly() {
         let reference = makeTrip(startedAt: makeDate(2026, 12, 11, 6)) // スナップショット無し
         let boatA = makeTrip(startedAt: makeDate(2026, 12, 9, 6), snapshot: standardSnapshot())
@@ -333,13 +433,42 @@ final class TideAnalyticsTests: XCTestCase {
         let result = TideAnalytics.placeBreakdown(
             trips: [tripUnset, tripB, tripA2, tripA], hits: hits)
         XCTAssertEqual(result.count, 3)
-        XCTAssertEqual(result[0].placeID, placeA)
-        XCTAssertEqual(result[0].tripCount, 2)
-        XCTAssertEqual(result[0].totalCount, 3)
-        XCTAssertEqual(result[0].averagePerTrip, 1.5, accuracy: 0.0001)
-        XCTAssertEqual(result[1].placeID, placeB)
+        // 中-1: 並びは1回平均の高い順（B: 2.0 → A: 1.5 → 未設定: 1.0）
+        XCTAssertEqual(result[0].placeID, placeB)
+        XCTAssertEqual(result[0].tripCount, 1)
+        XCTAssertEqual(result[0].totalCount, 2)
+        XCTAssertEqual(result[0].averagePerTrip, 2.0, accuracy: 0.0001)
+        XCTAssertEqual(result[1].placeID, placeA)
+        XCTAssertEqual(result[1].tripCount, 2)
+        XCTAssertEqual(result[1].totalCount, 3)
+        XCTAssertEqual(result[1].averagePerTrip, 1.5, accuracy: 0.0001)
         XCTAssertNil(result[2].placeID, "未設定は1区分として立つ")
         XCTAssertEqual(result[2].totalCount, 1)
+    }
+
+    func testPlaceBreakdownAverageTieBreaksByTotalCount() {
+        // 平均が同点（2.0）なら総匹数の多い順に決定的に並ぶ
+        let placeA = UUID()
+        let placeB = UUID()
+        let tripA = makeTrip(startedAt: makeDate(2026, 12, 7, 6), placeID: placeA)
+        let tripB1 = makeTrip(startedAt: makeDate(2026, 12, 8, 6), placeID: placeB)
+        let tripB2 = makeTrip(startedAt: makeDate(2026, 12, 9, 6), placeID: placeB)
+        var hits: [Hit] = []
+        for i in 0..<2 {
+            hits.append(makeTimedHit(tripID: tripA.id, speciesID: sawara,
+                                     caughtAt: makeDate(2026, 12, 7, 7, i)))
+        }
+        for (trip, day) in [(tripB1, 8), (tripB2, 9)] {
+            for i in 0..<2 {
+                hits.append(makeTimedHit(tripID: trip.id, speciesID: sawara,
+                                         caughtAt: makeDate(2026, 12, day, 7, i)))
+            }
+        }
+        let result = TideAnalytics.placeBreakdown(trips: [tripA, tripB1, tripB2], hits: hits)
+        XCTAssertEqual(result.map(\.averagePerTrip), [2.0, 2.0])
+        XCTAssertEqual(result[0].placeID, placeB, "平均同点は総匹数の多い順")
+        XCTAssertEqual(result[0].totalCount, 4)
+        XCTAssertEqual(result[1].placeID, placeA)
     }
 
     // MARK: - サイズベスト
