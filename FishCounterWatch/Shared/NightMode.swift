@@ -37,6 +37,34 @@ enum NightModeSetting: String, CaseIterable, Identifiable {
 enum NightMode {
     static let userDefaultsKey = "settings.nightMode"
 
+    // MARK: - 最後に判明している座標（自動判定の日没連動用）
+
+    /// 最後に判明している座標の保持キー。釣行開始時の GPS 座標
+    /// （Watch の開始フロー／iPhone の同期済み Trip の開始座標）から
+    /// 供給される。両アプリで同じキーを使う。
+    static let lastKnownLatitudeKey = "location.lastKnownLatitude"
+    static let lastKnownLongitudeKey = "location.lastKnownLongitude"
+
+    /// 最後に判明している座標。未記録・不正値なら nil。
+    /// (0, 0) は取得失敗時のダミーとして除外する（`CoordinateCapture` と同じ扱い）。
+    static var lastKnownCoordinate: GeoCoordinate? {
+        let defaults = UserDefaults.standard
+        guard let latitude = defaults.object(forKey: lastKnownLatitudeKey) as? Double,
+              let longitude = defaults.object(forKey: lastKnownLongitudeKey) as? Double,
+              latitude >= -90, latitude <= 90,
+              longitude >= -180, longitude <= 180,
+              !(latitude == 0 && longitude == 0) else {
+            return nil
+        }
+        return GeoCoordinate(latitude: latitude, longitude: longitude)
+    }
+
+    /// 座標を「最後に判明している座標」として記録する。
+    static func recordLastKnownCoordinate(_ coordinate: GeoCoordinate) {
+        UserDefaults.standard.set(coordinate.latitude, forKey: lastKnownLatitudeKey)
+        UserDefaults.standard.set(coordinate.longitude, forKey: lastKnownLongitudeKey)
+    }
+
     /// Watch 側のその場上書き（2026-12-11 実機フィードバック項目1）。
     ///
     /// W1 の切替ボタンが書く Watch ローカルの値。"on" / "off" のどちらかが
@@ -86,9 +114,10 @@ enum NightMode {
 
     /// いま夜間表示にすべきか。
     ///
-    /// 自動の判定は日没連動が本筋だが、v1 では時刻ベース
-    /// （18:00〜06:00 を夜とする）で近似する。太陽計算は後続フェーズ
-    /// （フェーズAレビュー 中-3 として記録済み）。
+    /// 自動の判定は日没連動（`SolarCalculator`、FishingCore の純関数）。
+    /// 座標が判明していれば「日の入り以降〜日の出前」を夜とし、
+    /// 座標が無い場合と、白夜・極夜で日の出／日の入りが定義できない場合は
+    /// 従来の固定時刻（18:00〜06:00 を夜とする）にフォールバックする。
     static func isNight(at date: Date = Date(), calendar: Calendar = .current) -> Bool {
         #if os(watchOS)
         // Watch のその場上書きがあれば最優先（W1 の切替ボタン。項目1）。
@@ -109,6 +138,16 @@ enum NightMode {
         case .off:
             return false
         case .auto:
+            if let coordinate = lastKnownCoordinate,
+               let night = SolarCalculator.isNight(
+                   at: date,
+                   latitude: coordinate.latitude,
+                   longitude: coordinate.longitude,
+                   timeZone: calendar.timeZone
+               ) {
+                return night
+            }
+            // フォールバック: 座標なし／白夜・極夜は固定時刻で判定する。
             let hour = calendar.component(.hour, from: date)
             return hour >= 18 || hour < 6
         }

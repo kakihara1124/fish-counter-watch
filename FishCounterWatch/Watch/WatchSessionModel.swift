@@ -630,6 +630,9 @@ final class WatchSessionModel {
     private func captureStartLocation(for tripID: UUID) {
         locationProvider.requestSingleFix { [weak self] coordinate in
             guard let self, let coordinate else { return }
+            // 夜間モード「自動」の日没連動用に、最後に判明した座標として保持する。
+            NightMode.recordLastKnownCoordinate(coordinate)
+            self.refreshNight()
             _ = try? self.repository.updateTripCoordinates(
                 tripID: tripID,
                 latitude: coordinate.latitude,
