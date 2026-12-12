@@ -6,15 +6,19 @@ import SwiftUI
 /// 画面中央に縦に集約する。フィールドボタンは候補が1件以上ある場合だけ
 /// 加える（0件ならフィールドなしで開始できる）。キープ上限の行は、iPhone 設定で ON にした場合だけ加える
 /// （2026-12-10 の変更。前回サマリーや潮まわり等の埋め草カードは入れない）。
+///
+/// レイアウト: 内容が画面に収まるときは中央集約、収まらないとき（小さい
+/// Watch でフィールドボタン＋上限行が揃う最悪条件）はスクロールで全要素に
+/// 届くよう、ScrollView 内の VStack に表示領域分の minHeight を効かせる。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
 
     var body: some View {
         let palette = session.palette
         ZStack(alignment: .topTrailing) {
+        GeometryReader { proxy in
+        ScrollView {
         VStack(spacing: 12) {
-            Spacer()
-
             // 本命魚種（ボタン1個。タップで全魚種リスト W1B を開く）
             VStack(alignment: .leading, spacing: 6) {
                 Text("本命魚種")
@@ -141,11 +145,15 @@ struct W1StartView: View {
             }
             .buttonStyle(.plain)
             .disabled(session.selectedSpeciesID == nil)
-
-            Spacer()
         }
         .padding(.horizontal, 14)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .padding(.vertical, 6)
+        .frame(maxWidth: .infinity)
+        // 収まるときは表示領域いっぱいに広げて中央集約し、
+        // 溢れるときは内容の高さで伸びてスクロール対象になる。
+        .frame(minHeight: proxy.size.height, alignment: .center)
+        }
+        }
 
         // 夜間モードのその場切替（2026-12-11 実機フィードバック項目1）。
         // 右上に置き、赤背景（夜間）⇔通常背景を Watch 側だけで切り替える。

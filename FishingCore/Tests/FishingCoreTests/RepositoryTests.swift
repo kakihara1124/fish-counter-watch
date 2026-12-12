@@ -100,6 +100,86 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertEqual(CatchStats.keptCount(hits2), 1)
     }
 
+    // MARK: - リリース+1（addHit(isKept: false)）
+
+    /// リリース+1 は総数だけを増やし、キープ数と上限ステータスは進めない
+    /// （Watch の常時表示リリースボタンの意味論。W5 到達判定の誤発防止）。
+    func testReleaseHitIncrementsTotalButNotKeptOrLimitStatus() throws {
+        let trip = try repository.startTrip(keepLimit: 5)
+        let sawara = try repository.addSpecies(name: "サワラ")
+
+        try repository.addHit(
+            tripID: trip.id, speciesID: sawara.id,
+            caughtAt: Date(timeIntervalSince1970: 100))
+        let release = try repository.addHit(
+            tripID: trip.id, speciesID: sawara.id,
+            caughtAt: Date(timeIntervalSince1970: 200), isKept: false)
+        XCTAssertFalse(release.isKept)
+
+        let hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(CatchStats.totalCount(hits), 2, "総数は +1 される")
+        XCTAssertEqual(CatchStats.keptCount(hits), 1, "キープ数は不変")
+        XCTAssertEqual(CatchStats.releasedCount(hits), 1)
+        XCTAssertEqual(
+            KeepLimit.status(hits: hits, limit: trip.keepLimit), .under,
+            "リリースでは上限ステータスが進まない")
+    }
+
+    /// 上限到達直前（接近）でも、リリース+1 を繰り返して総数が上限を
+    /// 超えても到達にはならない（W5 相当の到達判定が誤発しないこと）。
+    func testReleaseHitsNeverTriggerLimitReached() throws {
+        let trip = try repository.startTrip(keepLimit: 5)
+        let sawara = try repository.addSpecies(name: "サワラ")
+
+        // キープ4匹 = 上限の80%で接近（到達直前）。
+        for i in 0..<4 {
+            try repository.addHit(
+                tripID: trip.id, speciesID: sawara.id,
+                caughtAt: Date(timeIntervalSince1970: Double(100 + i * 100)))
+        }
+        var hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(
+            KeepLimit.status(hits: hits, limit: trip.keepLimit), .approaching)
+
+        // リリースを3匹追加すると総数7匹（上限5超）になるが、
+        // キープ数は4のままなので到達判定は発火しない。
+        for i in 0..<3 {
+            try repository.addHit(
+                tripID: trip.id, speciesID: sawara.id,
+                caughtAt: Date(timeIntervalSince1970: Double(600 + i * 100)),
+                isKept: false)
+        }
+        hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(CatchStats.totalCount(hits), 7)
+        XCTAssertEqual(CatchStats.keptCount(hits), 4)
+        XCTAssertEqual(
+            KeepLimit.status(hits: hits, limit: trip.keepLimit), .approaching,
+            "総数が上限を超えてもキープ数が到達していなければ .reached にならない")
+    }
+
+    /// Undo でリリースヒットが取り消せること（総数だけが戻り、
+    /// キープ数は変わらない）。
+    func testUndoRemovesReleaseHit() throws {
+        let trip = try repository.startTrip(keepLimit: 5)
+        let sawara = try repository.addSpecies(name: "サワラ")
+
+        try repository.addHit(
+            tripID: trip.id, speciesID: sawara.id,
+            caughtAt: Date(timeIntervalSince1970: 100))
+        let release = try repository.addHit(
+            tripID: trip.id, speciesID: sawara.id,
+            caughtAt: Date(timeIntervalSince1970: 200), isKept: false)
+
+        let undone = try repository.undoLastHit(tripID: trip.id)
+        XCTAssertEqual(undone?.id, release.id, "最後のヒット（リリース）が Undo 対象になる")
+        XCTAssertEqual(undone?.isKept, false)
+
+        let hits = try repository.hits(tripID: trip.id)
+        XCTAssertEqual(CatchStats.totalCount(hits), 1, "リリース分が取り消され総数が戻る")
+        XCTAssertEqual(CatchStats.keptCount(hits), 1, "キープ数は変わらない")
+        XCTAssertEqual(CatchStats.releasedCount(hits), 0)
+    }
+
     // MARK: - 魚種マスタ
 
     func testAddSpeciesDeduplicatesByName() throws {

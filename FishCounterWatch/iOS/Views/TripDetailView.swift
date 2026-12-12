@@ -36,9 +36,9 @@ struct TripDetailView: View {
         case unavailable(String)
     }
 
-    @State private var tideDay: TideDay?
-    /// 開始日の翌日分（日跨ぎ釣行のヒットをグラフに出すため。取得できなければ nil）。
-    @State private var tideNextDay: TideDay?
+    /// 開始日から釣行の終了日までの各日分（表示範囲は釣行の実期間。
+    /// 途中日の取得に失敗した場合は、取得できた範囲までで表示する）。
+    @State private var tideDays: [TideDay] = []
     @State private var tideStationName: String?
     @State private var tideLoadState: TideLoadState = .idle
 
@@ -175,6 +175,14 @@ struct TripDetailView: View {
 
             Picker("フィールド", selection: fieldBinding(trip)) {
                 Text("未設定").tag(UUID?.none)
+                // 現在割り当たっているフィールドが論理削除済みで候補に無い
+                // 場合は、そのフィールド自体を選択肢に含めて実態どおり
+                // 表示する（含めないとタグ不一致で「未設定」に見える）。
+                if let fieldID = trip.fieldID,
+                   !model.fields.contains(where: { $0.id == fieldID }),
+                   let name = model.fieldName(for: trip) {
+                    Text(name).tag(UUID?.some(fieldID))
+                }
                 ForEach(model.fields, id: \.id) { field in
                     Text(field.name).tag(UUID?.some(field.id))
                 }
@@ -532,8 +540,8 @@ struct TripDetailView: View {
                         .foregroundStyle(PhonePalette.textSub)
                         .phoneListRow()
                 case .loaded:
-                    if let tideDay {
-                        tideCarte(trip, day: tideDay, nextDay: tideNextDay)
+                    if let firstDay = tideDays.first {
+                        tideCarte(trip, day: firstDay, days: tideDays)
                     }
                 }
             }
@@ -545,10 +553,11 @@ struct TripDetailView: View {
     /// 潮位カーブ（気象庁の毎時潮位＝実データ）に満干潮の線とヒット時刻を重ねる。
     /// ヒット点の高さは毎時潮位の線形補間（表示上の近似。保存はしない。§4.4）。
     ///
-    /// 日跨ぎ対応: 開始日と（取得できれば）翌日の2日分を連続表示し、
-    /// ヒットは全期間分をプロットする。補間はヒットが属する日の毎時潮位を使う。
-    private func tideCarte(_ trip: Trip, day: TideDay, nextDay: TideDay?) -> some View {
-        let days: [TideDay] = [day] + (nextDay.map { [$0] } ?? [])
+    /// 表示範囲は開始日から釣行の終了日まで（`loadTideIfNeeded` が実期間に
+    /// 合わせて読み込む）。日跨ぎでない釣行は開始日の24時間だけになる。
+    /// ヒットは全期間分をプロットする。補間はヒットが属する日の毎時潮位を
+    /// 使い、23時台は翌日データがあれば翌日0時の潮位へ向けて補間する。
+    private func tideCarte(_ trip: Trip, day: TideDay, days: [TideDay]) -> some View {
         let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
         let rangeEnd = dayStart.addingTimeInterval(Double(days.count) * 24 * 3600)
         // 日ごとの開始時刻と毎時潮位点列（補間の所属日判定にも使う）。
@@ -571,11 +580,17 @@ struct TripDetailView: View {
             hits.append(hit)
         }
         // ヒット点の高さは、ヒットが属する日の毎時潮位で補間する。
+        // 23時台の補間は、翌日分が読み込めていれば翌日0時の潮位を使う
+        // （無い場合は従来どおり当日23時の値で平らになる）。
         func hitLevel(_ hit: Hit) -> Double {
-            let slice = daySlices.last { hit.caughtAt >= $0.start } ?? daySlices[0]
+            let sliceIndex = daySlices.lastIndex { hit.caughtAt >= $0.start } ?? 0
+            let slice = daySlices[sliceIndex]
+            let nextDayFirstLevel = sliceIndex + 1 < daySlices.count
+                ? daySlices[sliceIndex + 1].day.hourlyLevelsCm.first
+                : nil
             return Self.interpolatedLevel(
                 at: hit.caughtAt, hourlyLevelsCm: slice.day.hourlyLevelsCm,
-                dayStart: slice.start)
+                dayStart: slice.start, nextDayFirstLevelCm: nextDayFirstLevel)
         }
         return Group {
             Chart {
@@ -655,8 +670,8 @@ struct TripDetailView: View {
                     Text(event.kind == .high ? "満潮" : "干潮")
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(PhonePalette.text)
-                    if event.time >= dayStart.addingTimeInterval(24 * 3600) {
-                        Text("翌日")
+                    if let offsetLabel = Self.dayOffsetLabel(for: event.time, dayStart: dayStart) {
+                        Text(offsetLabel)
                             .font(.system(size: 11))
                             .foregroundStyle(PhonePalette.textSub)
                     }
@@ -673,7 +688,7 @@ struct TripDetailView: View {
                 .phoneListRow()
             }
 
-            if let tideNameText = Self.tideNameText(day: day, nextDay: nextDay) {
+            if let tideNameText = Self.tideNameText(days: days) {
                 Text("潮まわり: \(tideNameText) ・ ● ヒット時刻")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
@@ -686,11 +701,31 @@ struct TripDetailView: View {
         }
     }
 
-    /// 潮まわり表示（両日分。翌日分が異なるときだけ併記する）。
-    private static func tideNameText(day: TideDay, nextDay: TideDay?) -> String? {
-        guard let name = day.tideName else { return nextDay?.tideName }
-        if let nextName = nextDay?.tideName, nextName != name {
-            return "\(name)（翌日: \(nextName)）"
+    /// イベントが開始日から何日後かを示すラベル（開始日当日は nil）。
+    /// 2日目までは「翌日」、3日目以降は「N日後」。
+    private static func dayOffsetLabel(for date: Date, dayStart: Date) -> String? {
+        let offset = Int(date.timeIntervalSince(dayStart) / (24 * 3600))
+        switch offset {
+        case ...0:
+            return nil
+        case 1:
+            return "翌日"
+        default:
+            return "\(offset)日後"
+        }
+    }
+
+    /// 潮まわり表示（開始日分を正とし、期間中に異なる潮まわりがあれば
+    /// 最初に異なる日分だけを併記する）。
+    private static func tideNameText(days: [TideDay]) -> String? {
+        guard let first = days.first, let name = first.tideName else {
+            return days.dropFirst().first?.tideName
+        }
+        for (offset, day) in days.enumerated().dropFirst() {
+            if let other = day.tideName, other != name {
+                let label = offset == 1 ? "翌日" : "\(offset)日後"
+                return "\(name)（\(label): \(other)）"
+            }
         }
         return name
     }
@@ -722,14 +757,28 @@ struct TripDetailView: View {
         }
         // 「前回使用の観測局」は取得に成功した地点だけを残す（レビュー 小）。
         UserDefaults.standard.set(stationID, forKey: TideService.lastStationDefaultsKey)
-        tideDay = day
-        // 日跨ぎ釣行のヒットもグラフに出すため、開始日の翌日分も取得する。
-        // 取得できなければ開始日だけで表示する（スナップショットの後追い
-        // 保存は従来どおり開始日分のみ）。
+        // 表示範囲は釣行の実期間: 開始日〜終了日。終了日は endedAt、
+        // 無ければ最終ヒット時刻、それも無ければ開始日（＝24時間表示）。
+        // 日単位で順に読み、途中日の取得に失敗したら取得できた範囲で
+        // 表示する（範囲外のヒットはグラフから外れるが、黙って48時間に
+        // 広げるより実期間に忠実な方を取る）。スナップショットの後追い
+        // 保存は従来どおり開始日分のみ。
         let startDayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
-        tideNextDay = await TideService.tideDay(
-            stationID: stationID,
-            on: startDayStart.addingTimeInterval(24 * 3600))
+        let lastHitAt = model.validHits(for: trip.id).map(\.caughtAt).max()
+        let endDate = trip.endedAt ?? lastHitAt ?? trip.startedAt
+        let endDayStart = Self.dayStart(of: endDate)
+        let dayCount = max(
+            1,
+            Int(endDayStart.timeIntervalSince(startDayStart) / (24 * 3600)) + 1)
+        var days: [TideDay] = [day]
+        for offset in 1..<dayCount {
+            let date = startDayStart.addingTimeInterval(Double(offset) * 24 * 3600)
+            guard let nextDay = await TideService.tideDay(stationID: stationID, on: date) else {
+                break
+            }
+            days.append(nextDay)
+        }
+        tideDays = days
         // スナップショットが無い場合に加え、地点未設定・潮位レベルなしの
         // 旧形式の場合も後追いで埋める（§4.3。レビュー 小）。
         if trip.tideSnapshot?.stationID == nil || trip.tideSnapshot?.highTide1LevelCm == nil {
@@ -744,6 +793,13 @@ struct TripDetailView: View {
         return calendar.date(from: DateComponents(year: year, month: month, day: day)) ?? Date()
     }
 
+    /// 指定日時の属する日（JST）の開始時刻。
+    private static func dayStart(of date: Date) -> Date {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = .asiaTokyo
+        return calendar.startOfDay(for: date)
+    }
+
     private static func timeText(_ date: Date) -> String {
         let formatter = DateFormatter()
         formatter.timeZone = .asiaTokyo
@@ -752,17 +808,28 @@ struct TripDetailView: View {
     }
 
     /// ヒット点の表示高さ（毎時潮位の線形補間。表示専用の近似で、保存しない）。
+    ///
+    /// 23時台は、翌日分が読み込めていれば翌日0時の潮位へ向けて補間する
+    /// （`nextDayFirstLevelCm`）。無い場合は従来どおり23時の値で平らになる。
     private static func interpolatedLevel(
-        at date: Date, hourlyLevelsCm: [Int], dayStart: Date
+        at date: Date, hourlyLevelsCm: [Int], dayStart: Date,
+        nextDayFirstLevelCm: Int? = nil
     ) -> Double {
         guard !hourlyLevelsCm.isEmpty else { return 0 }
         let hour = date.timeIntervalSince(dayStart) / 3600
         guard hour > 0 else { return Double(hourlyLevelsCm[0]) }
         let lower = min(Int(hour.rounded(.down)), hourlyLevelsCm.count - 1)
-        let upper = min(lower + 1, hourlyLevelsCm.count - 1)
         let fraction = hour - Double(lower)
-        return Double(hourlyLevelsCm[lower])
-            + (Double(hourlyLevelsCm[upper]) - Double(hourlyLevelsCm[lower])) * fraction
+        let lowerLevel = Double(hourlyLevelsCm[lower])
+        let upperLevel: Double
+        if lower + 1 < hourlyLevelsCm.count {
+            upperLevel = Double(hourlyLevelsCm[lower + 1])
+        } else if let nextDayFirstLevelCm {
+            upperLevel = Double(nextDayFirstLevelCm)
+        } else {
+            upperLevel = lowerLevel
+        }
+        return lowerLevel + (upperLevel - lowerLevel) * fraction
     }
 
     // MARK: - メモ

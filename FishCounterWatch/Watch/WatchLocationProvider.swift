@@ -89,6 +89,12 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         guard pendingCompletion != nil else { return }
         switch authorization {
         case .authorized:
+            // タイムアウトは許可された時点から数え直す。未決定の間は
+            // 許可ダイアログへの応答待ちで、ユーザーの応答が遅れても
+            // 許可後に座標を取り切れるようにする（従来は requestSingleFix
+            // 時点で起算していたため、応答に20秒超かかると許可後も
+            // 即タイムアウトして座標が取れなかった）。
+            startTimeout()
             manager.startUpdatingLocation()
         case .denied:
             finishPending(with: nil)
@@ -104,6 +110,13 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         // 妥当な fix が得られたら即終了する。粗い fix（精度100m超）や
         // 空の更新では終了せず、タイムアウトまで待ち続ける。
         guard let location = locations.last else { return }
+        // キャッシュ fix の鮮度チェック: startUpdatingLocation の初回配信は
+        // 過去に取得したキャッシュ位置のことがあり、精度が良くても古い fix
+        // （例: 自宅で取得した前回位置）が開始地点に記録され得る。
+        // 受信時点で60秒より前の fix は採用せず、新鮮な fix を待ち続ける。
+        if Date().timeIntervalSince(location.timestamp) > 60 {
+            return
+        }
         let coordinate = GeoCoordinate(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude
