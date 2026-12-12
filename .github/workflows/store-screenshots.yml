@@ -1,0 +1,266 @@
+name: Store screenshots (capture + upload to ASC)
+
+# 手動実行専用。ストア掲載用スクリーンショットを必須サイズで撮影し、
+# App Store Connect のバージョン1.0（日本語）にアップロードする。
+#   iPhone 6.9インチ (1320x2868 / APP_IPHONE_69)
+#   iPhone 6.7インチ (1206x2622 / APP_IPHONE_67, Dynamic Island medium = 必須枠)
+#   Apple Watch Series 46mm (416x496 / APP_WATCH_SERIES_10)
+# 審査提出は一切しない。
+on:
+  workflow_dispatch:
+
+jobs:
+  store-screenshots:
+    runs-on: macos-15
+    timeout-minutes: 120
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Select newest Xcode
+        run: |
+          ls -d /Applications/Xcode*.app
+          NEWEST=$(ls -d /Applications/Xcode_*.app | sort -V | tail -1)
+          echo "Selecting $NEWEST"
+          sudo xcode-select -s "$NEWEST"
+          xcodebuild -version
+
+      - name: Resolve simulators
+        id: sims
+        run: |
+          python3 - <<'PYEOF'
+          import json, os, re, subprocess, sys
+
+          data = json.loads(subprocess.check_output(
+              ["xcrun", "simctl", "list", "devices", "available", "--json"]))
+
+          def version_of(runtime_key):
+              nums = re.findall(r"\d+", runtime_key)
+              return tuple(int(n) for n in nums[-2:]) if len(nums) >= 2 else (0,)
+
+          def collect(platform, name_ok):
+              out = []
+              for runtime, devices in data["devices"].items():
+                  if platform not in runtime:
+                      continue
+                  for d in devices:
+                      if name_ok(d["name"]):
+                          out.append((version_of(runtime), d["name"], d["udid"]))
+              out.sort(reverse=True)
+              return out
+
+          iphone69 = collect("iOS", lambda n: "Pro Max" in n)
+          iphone67 = collect("iOS", lambda n: re.match(r"^iPhone \d+ Pro$", n) is not None)
+          watch46 = collect("watchOS", lambda n: "Series" in n and "(46mm)" in n)
+          if not watch46:
+              watch46 = collect("watchOS", lambda n: "Apple Watch" in n)
+          for label, cand in (("iphone69", iphone69), ("iphone67", iphone67), ("watch46", watch46)):
+              if not cand:
+                  sys.exit(f"必要なシミュレータが見つかりません: {label}")
+              print(f"{label}: {cand[0][1]} ({cand[0][2]})")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write(f"iphone69_udid={iphone69[0][2]}\n")
+              f.write(f"iphone67_udid={iphone67[0][2]}\n")
+              f.write(f"watch_udid={watch46[0][2]}\n")
+          PYEOF
+
+      - name: Run iOS UI tests (6.9 inch)
+        id: ios69_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatch \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone69_udid }}" \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test01HomeScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test03HistoryDetailScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test04AnalysisScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test08SettingsPlanButtons \
+            -only-testing:FishCounterWatchUITests/StoreScreenshotTests/test01StoreTideGraphScreenshot \
+            -resultBundlePath "$PWD/build/iOS69.xcresult"
+
+      - name: Run iOS UI tests (6.7 inch)
+        id: ios67_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatch \
+            -destination "platform=iOS Simulator,id=${{ steps.sims.outputs.iphone67_udid }}" \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test01HomeScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test03HistoryDetailScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test04AnalysisScreenshot \
+            -only-testing:FishCounterWatchUITests/FishCounterWatchUITests/test08SettingsPlanButtons \
+            -only-testing:FishCounterWatchUITests/StoreScreenshotTests/test01StoreTideGraphScreenshot \
+            -resultBundlePath "$PWD/build/iOS67.xcresult"
+
+      - name: Run watchOS UI tests (46mm)
+        id: watch_tests
+        continue-on-error: true
+        run: |
+          xcodebuild test \
+            -project FishCounterWatch/FishCounterWatch.xcodeproj \
+            -scheme FishCounterWatchWatchApp \
+            -destination "platform=watchOS Simulator,id=${{ steps.sims.outputs.watch_udid }}" \
+            -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test01W1StartScreenshot \
+            -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test02W2CounterScreenshot \
+            -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test03BasicFlow \
+            -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test05W4FinishScreenshot \
+            -resultBundlePath "$PWD/build/WatchStore.xcresult"
+
+      - name: Export and assemble store screenshot sets
+        if: always()
+        run: |
+          export_one() {
+            local bundle="$1" outdir="$2"
+            mkdir -p "$outdir"
+            [ -d "$bundle" ] || { echo "bundle missing: $bundle"; return; }
+            local expdir="build/export-$(basename "$bundle" .xcresult)"
+            xcrun xcresulttool export attachments --path "$bundle" --output-path "$expdir" || return
+            EXPORT_DIR="$expdir" SCREENSHOT_DIR="$PWD/$outdir" python3 - <<'PYEOF'
+          import json, os, re, shutil
+
+          export_dir = os.environ["EXPORT_DIR"]
+          target_dir = os.environ["SCREENSHOT_DIR"]
+          manifest_path = os.path.join(export_dir, "manifest.json")
+          if not os.path.exists(manifest_path):
+              print(f"manifest.json not found in {export_dir}")
+              raise SystemExit(0)
+          with open(manifest_path) as f:
+              manifest = json.load(f)
+          name_pattern = re.compile(r"^((?:ios|watch)-\d+-[a-z0-9-]+)")
+          used = set()
+          for entry in manifest:
+              for attachment in entry.get("attachments", []):
+                  exported = attachment.get("exportedFileName", "")
+                  suggested = attachment.get("suggestedHumanReadableName", exported)
+                  match = name_pattern.match(suggested)
+                  if not match:
+                      print(f"skipped: {suggested}")
+                      continue
+                  base = match.group(1)
+                  name = base + ".png"
+                  counter = 2
+                  while name in used:
+                      name = f"{base}-{counter}.png"
+                      counter += 1
+                  used.add(name)
+                  src = os.path.join(export_dir, exported)
+                  if os.path.exists(src):
+                      shutil.copyfile(src, os.path.join(target_dir, name))
+                      print(f"{exported} -> {name}")
+          PYEOF
+          }
+          export_one build/iOS69.xcresult raw69
+          export_one build/iOS67.xcresult raw67
+          export_one build/WatchStore.xcresult rawWatch
+          echo "--- raw69 ---"; ls -la raw69/ || true
+          echo "--- raw67 ---"; ls -la raw67/ || true
+          echo "--- rawWatch ---"; ls -la rawWatch/ || true
+
+          python3 - <<'PYEOF'
+          import os, shutil, subprocess, sys
+
+          def dims(path):
+              out = subprocess.check_output(
+                  ["sips", "-g", "pixelWidth", "-g", "pixelHeight", path]).decode()
+              w = h = None
+              for line in out.splitlines():
+                  line = line.strip()
+                  if line.startswith("pixelWidth:"):
+                      w = int(line.split(":")[1])
+                  if line.startswith("pixelHeight:"):
+                      h = int(line.split(":")[1])
+              return w, h
+
+          sets = [
+              ("APP_IPHONE_69", "raw69", (1320, 2868), [
+                  ("ios-01-home.png", "01-home.png"),
+                  ("ios-03-history-detail.png", "02-history-detail.png"),
+                  ("ios-30-tide-graph.png", "03-tide-graph.png"),
+                  ("ios-04-analysis.png", "04-analysis.png"),
+                  ("ios-13-plan-section.png", "05-plan.png"),
+              ]),
+              ("APP_IPHONE_67", "raw67", (1206, 2622), [
+                  ("ios-01-home.png", "01-home.png"),
+                  ("ios-03-history-detail.png", "02-history-detail.png"),
+                  ("ios-30-tide-graph.png", "03-tide-graph.png"),
+                  ("ios-04-analysis.png", "04-analysis.png"),
+                  ("ios-13-plan-section.png", "05-plan.png"),
+              ]),
+              ("APP_WATCH_SERIES_10", "rawWatch", (416, 496), [
+                  ("watch-02-w2-counter.png", "01-counter.png"),
+                  ("watch-01-w1-start.png", "02-start.png"),
+                  ("watch-03-w3-species-list.png", "03-species-list.png"),
+                  ("watch-10-w4-summary.png", "04-summary.png"),
+              ]),
+          ]
+          problems = []
+          for display_type, raw_dir, expected, mapping in sets:
+              out_dir = os.path.join("store-assets", display_type)
+              os.makedirs(out_dir, exist_ok=True)
+              for src_name, dst_name in mapping:
+                  src = os.path.join(raw_dir, src_name)
+                  if not os.path.exists(src):
+                      problems.append(f"{display_type}: MISSING {src_name}")
+                      print(f"::warning::{display_type}: missing {src_name}")
+                      continue
+                  w, h = dims(src)
+                  if (w, h) != expected:
+                      problems.append(
+                          f"{display_type}: {src_name} is {w}x{h}, expected {expected[0]}x{expected[1]}")
+                      print(f"::warning::{display_type}: {src_name} is {w}x{h}, "
+                            f"expected {expected[0]}x{expected[1]} - skipped")
+                      continue
+                  shutil.copyfile(src, os.path.join(out_dir, dst_name))
+                  print(f"{display_type}: {src_name} ({w}x{h}) -> {dst_name}")
+              if not os.listdir(out_dir):
+                  problems.append(f"{display_type}: EMPTY set")
+          print("ASSEMBLY PROBLEMS:", problems if problems else "none")
+          PYEOF
+          echo "--- store-assets ---"
+          find store-assets -type f | sort
+
+      - name: Upload store screenshots artifact
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: store-screenshots
+          path: store-assets/
+          if-no-files-found: warn
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Upload screenshots to ASC
+        run: python3 scripts/asc_store_screenshots.py store-assets
+
+      - name: Report test outcomes
+        if: always()
+        run: |
+          echo "iOS 6.9 tests: ${{ steps.ios69_tests.outcome }}"
+          echo "iOS 6.7 tests: ${{ steps.ios67_tests.outcome }}"
+          echo "watch tests: ${{ steps.watch_tests.outcome }}"
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
