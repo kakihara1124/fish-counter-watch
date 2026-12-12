@@ -4,41 +4,46 @@ import SwiftUI
 ///
 /// 合計と魚種別内訳を見せてから確定する。「確定して終了」で初めて
 /// 釣行が finished になり、直後のサマリー（W4B）へ進む（振動はさせない）。
+///
+/// 合計ヘッダー（数字＋「匹（合計）」）は ScrollView の外に固定する。
+/// 以前はヘッダーもスクロール領域の中にあり、ボタン列に押されて
+/// 「匹（合計）」が「確定して終了」ボタンの裏に隠れ、内訳の行も
+/// 表示範囲に入らない実機不具合が出たため（2026-12-12 実機
+/// フィードバック項目21）。スクロールするのは魚種別内訳だけにする。
 struct W4FinishView: View {
     var session: WatchSessionModel
 
     var body: some View {
         let palette = session.palette
         VStack(spacing: 0) {
-            ScrollView {
-                VStack(spacing: 8) {
-                    VStack(spacing: 0) {
-                        Text("\(session.totalCount)")
-                            .font(.system(size: 44, weight: .black))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textPrimary)
-                        Text("匹（合計）")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textSub)
-                    }
-                    .padding(.top, 4)
+            VStack(spacing: 0) {
+                Text("\(session.totalCount)")
+                    .font(.system(size: 44, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textPrimary)
+                Text("匹（合計）")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSub)
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 8)
 
-                    VStack(spacing: 0) {
-                        ForEach(session.breakdown, id: \.speciesID) { row in
-                            HStack {
-                                Text(row.name)
-                                    .font(.system(size: 14))
-                                    .foregroundStyle(palette.textPrimary)
-                                Spacer()
-                                Text("\(row.count)匹")
-                                    .font(.system(size: 14, weight: .bold))
-                                    .monospacedDigit()
-                                    .foregroundStyle(palette.textPrimary)
-                            }
-                            .padding(.vertical, 6)
-                            Divider()
-                                .overlay(palette.border)
+            ScrollView {
+                VStack(spacing: 0) {
+                    ForEach(session.breakdown, id: \.speciesID) { row in
+                        HStack {
+                            Text(row.name)
+                                .font(.system(size: 14))
+                                .foregroundStyle(palette.textPrimary)
+                            Spacer()
+                            Text("\(row.count)匹")
+                                .font(.system(size: 14, weight: .bold))
+                                .monospacedDigit()
+                                .foregroundStyle(palette.textPrimary)
                         }
+                        .padding(.vertical, 6)
+                        Divider()
+                            .overlay(palette.border)
                     }
                 }
                 .padding(.horizontal, 16)
@@ -87,6 +92,8 @@ struct W4FinishView: View {
 /// 見出しは置かず、合計の数字も W4 と揃えて 44pt に抑え、内訳が
 /// できるだけスクロールなしで目に入る寸法にしている（魚種が多い
 /// 釣行では従来どおりスクロールで全行見られる）。
+/// 合計ヘッダーは W4 と同じく ScrollView の外に固定する（項目21:
+/// ヘッダーがボタンに隠れる不具合の同構造対策）。
 struct W4SummaryView: View {
     var session: WatchSessionModel
 
@@ -94,19 +101,20 @@ struct W4SummaryView: View {
         let palette = session.palette
         let summary = session.finishSummary
         VStack(spacing: 0) {
+            VStack(spacing: 0) {
+                Text("\(summary?.total ?? 0)")
+                    .font(.system(size: 44, weight: .black))
+                    .monospacedDigit()
+                    .foregroundStyle(palette.textPrimary)
+                Text("匹（合計）")
+                    .font(.system(size: 12))
+                    .foregroundStyle(palette.textSub)
+            }
+            .padding(.top, 4)
+            .padding(.bottom, 8)
+
             ScrollView {
                 VStack(spacing: 6) {
-                    VStack(spacing: 0) {
-                        Text("\(summary?.total ?? 0)")
-                            .font(.system(size: 44, weight: .black))
-                            .monospacedDigit()
-                            .foregroundStyle(palette.textPrimary)
-                        Text("匹（合計）")
-                            .font(.system(size: 12))
-                            .foregroundStyle(palette.textSub)
-                    }
-                    .padding(.top, 4)
-
                     if let rows = summary?.rows, !rows.isEmpty {
                         VStack(spacing: 0) {
                             ForEach(rows, id: \.speciesID) { row in

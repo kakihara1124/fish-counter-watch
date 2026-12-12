@@ -15,8 +15,27 @@ import SwiftUI
 /// 右上に重ねていたが、内容が縦に伸びる条件では魚種ボタンと重なって
 /// 押せなくなる実機不具合が出たため（2026-12-12 実機フィードバック
 /// 項目16）、レイアウトの中に席を持たせて重なり自体を無くした。
+/// その後の実機フィードバック項目20（同日）で「ボタンが下の魚種ボタンに
+/// 近すぎる」との指摘があり、見出し行と魚種ボタンの間隔を 6pt → 12pt に
+/// 広げた（内容が中央集約される条件では、間隔を広げた分ボタン自体も
+/// わずかに上へ寄る）。
+///
+/// スクロールの目印（項目22、同日）: 「W1 がスクロールできることが
+/// 分かりづらかった」という感想を受け、内容が表示領域より高い場合だけ
+/// 画面下端に小さなシェブロンを出す（タップは妨げない・装飾のみ）。
+/// スクロール位置に連動した出し分けはしていない（既知の割り切り）。
 struct W1StartView: View {
     @Bindable var session: WatchSessionModel
+
+    /// スクロール内容の実測高さ（目印の表示判定用）。
+    @State private var contentHeight: CGFloat = 0
+
+    private struct ContentHeightKey: PreferenceKey {
+        static var defaultValue: CGFloat = 0
+        static func reduce(value: inout CGFloat, nextValue: () -> CGFloat) {
+            value = nextValue()
+        }
+    }
 
     var body: some View {
         let palette = session.palette
@@ -24,7 +43,9 @@ struct W1StartView: View {
         ScrollView {
         VStack(spacing: 12) {
             // 本命魚種（ボタン1個。タップで全魚種リスト W1B を開く）
-            VStack(alignment: .leading, spacing: 6) {
+            // 見出し行（右端に夜間切替ボタン）から魚種ボタンまでは 12pt 空ける
+            // （項目20: 夜間ボタンと下のリストが近すぎるという実機指摘）。
+            VStack(alignment: .leading, spacing: 12) {
                 HStack(alignment: .center, spacing: 8) {
                     Text("本命魚種")
                         .font(.system(size: 12))
@@ -165,7 +186,26 @@ struct W1StartView: View {
         // 収まるときは表示領域いっぱいに広げて中央集約し、
         // 溢れるときは内容の高さで伸びてスクロール対象になる。
         .frame(minHeight: proxy.size.height, alignment: .center)
+        .background {
+            GeometryReader { contentProxy in
+                Color.clear
+                    .preference(key: ContentHeightKey.self, value: contentProxy.size.height)
+            }
         }
+        }
+        // 内容が溢れているときだけ、下端に「下に続きがある」目印を出す
+        // （項目22）。タップは妨げない。
+        .overlay(alignment: .bottom) {
+            if contentHeight > proxy.size.height + 0.5 {
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(palette.textSub)
+                    .padding(.bottom, 2)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
+        }
+        .onPreferenceChange(ContentHeightKey.self) { contentHeight = $0 }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(palette.background.ignoresSafeArea())
@@ -187,7 +227,8 @@ struct W1StartView: View {
     /// ヒット領域は円全体（36pt 四方）。以前は ZStack で右上に重ねて
     /// いたため、内容が縦に伸びると魚種ボタンに重なり押せなくなった
     /// （同日 実機フィードバック項目16）。レイアウト内に置くことで
-    /// 重なりを構造的に無くした。
+    /// 重なりを構造的に無くした。見出し行の下（魚種ボタンまで）の
+    /// 間隔は項目20で 12pt に広げてある。
     /// 夜間モードが使えないプランではボタン自体を出さない（レビュー 中）。
     private func nightToggleButton(palette: WatchPalette) -> some View {
         Button {

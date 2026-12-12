@@ -100,8 +100,8 @@ jobs:
             -destination "platform=watchOS Simulator,id=${{ steps.sims.outputs.watch_udid }}" \
             -resultBundlePath "$PWD/build/Watch.xcresult"
 
-      # 小さい Watch では W1 の3画面だけを撮る（レイアウト溢れの確認用）。
-      - name: Run watchOS UI tests (small watch, W1 only)
+      # 小さい Watch では W1 の3画面＋W4/W4B を撮る（レイアウト溢れ・重なりの確認用）。
+      - name: Run watchOS UI tests (small watch, W1 + W4)
         id: watch_small_tests
         continue-on-error: true
         run: |
@@ -110,6 +110,7 @@ jobs:
             -scheme FishCounterWatchWatchApp \
             -destination "platform=watchOS Simulator,id=${{ steps.sims.outputs.watch_small_udid }}" \
             -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test01W1StartScreenshot \
+            -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test05W4FinishScreenshot \
             -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test06W1LimitEnabledScreenshot \
             -only-testing:FishCounterWatchWatchUITests/FishCounterWatchWatchUITests/test08W1StartMaxScreenshot \
             -resultBundlePath "$PWD/build/WatchSmall.xcresult"
