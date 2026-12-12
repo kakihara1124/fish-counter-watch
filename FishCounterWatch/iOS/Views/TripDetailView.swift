@@ -99,6 +99,7 @@ struct TripDetailView: View {
             placeSection(trip)
             hitsSection(trip)
             tideSection(trip)
+            rhythmSection(trip)
             memoSection(trip)
             deleteSection(trip)
         }
@@ -602,8 +603,19 @@ struct TripDetailView: View {
                 at: hit.caughtAt, hourlyLevelsCm: slice.day.hourlyLevelsCm,
                 dayStart: slice.start, nextDayFirstLevelCm: nextDayFirstLevel)
         }
+        // ラッシュ区間はグラフの背景に帯で重ねる（カルテの磨き込み。
+        // リズム集計は FishingCore の純関数が担い、ここは表示に徹する）。
+        let rhythm = TripRhythmAnalytics.rhythm(
+            trip: trip, hits: model.validHits(for: trip.id))
         return Group {
             Chart {
+                ForEach(Array(rhythm.rushes.enumerated()), id: \.offset) { _, rush in
+                    RectangleMark(
+                        xStart: .value("ラッシュ開始", rush.startedAt),
+                        xEnd: .value("ラッシュ終了", rush.endedAt)
+                    )
+                    .foregroundStyle(PhonePalette.action.opacity(0.13))
+                }
                 ForEach(hourly, id: \.time) { point in
                     AreaMark(
                         x: .value("時刻", point.time),
@@ -699,11 +711,17 @@ struct TripDetailView: View {
             }
 
             if let tideNameText = Self.tideNameText(days: days) {
-                Text("潮まわり: \(tideNameText) ・ ● ヒット時刻")
+                Text("潮まわり: \(tideNameText)")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
             }
+            Text(rhythm.rushes.isEmpty
+                ? "● ヒット時刻"
+                : "● ヒット時刻　■ ラッシュ区間")
+                .font(.system(size: 11))
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
             Text("\(tideStationName ?? day.stationID) の潮位表（気象庁のデータを使用）")
                 .font(.system(size: 11))
                 .foregroundStyle(PhonePalette.textSub)
@@ -840,6 +858,94 @@ struct TripDetailView: View {
             upperLevel = lowerLevel
         }
         return lowerLevel + (upperLevel - lowerLevel) * fraction
+    }
+
+    // MARK: - 釣行の流れ（ラッシュ区間・沈黙・ペース。プロ分析の追加分）
+
+    /// その釣行のリズム表示。集計は FishingCore の `TripRhythmAnalytics`
+    /// （純関数）が担い、ここは表示に徹する。潮データが無くても出るため
+    /// 潮汐グラフとは別セクションにし、ゲートは分析と同じプロ条件。
+    private func rhythmSection(_ trip: Trip) -> some View {
+        Section {
+            if !FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
+                HStack(spacing: 6) {
+                    Image(systemName: "lock.fill")
+                        .font(.system(size: 10))
+                    Text("釣行の流れはプロで利用できます")
+                        .font(.system(size: 14))
+                }
+                .foregroundStyle(PhonePalette.textSub)
+                .phoneListRow()
+            } else {
+                let hits = model.validHits(for: trip.id)
+                if hits.isEmpty {
+                    Text("ヒットが記録されると表示されます")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                        .phoneListRow()
+                } else {
+                    let rhythm = TripRhythmAnalytics.rhythm(trip: trip, hits: hits)
+                    let pace = TripRhythmAnalytics.hourlyPace(trip: trip, hits: hits)
+                    let maxPace = pace.map(\.count).max() ?? 0
+
+                    if !rhythm.rushes.isEmpty {
+                        Text("ラッシュ区間")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(PhonePalette.text)
+                            .phoneListRow()
+                        ForEach(Array(rhythm.rushes.enumerated()), id: \.offset) { _, rush in
+                            HStack(spacing: 8) {
+                                Text("\(TripDateText.time(rush.startedAt, timeZoneID: trip.timeZoneID))〜\(TripDateText.time(rush.endedAt, timeZoneID: trip.timeZoneID))")
+                                    .font(.system(size: 13))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PhonePalette.text)
+                                Spacer()
+                                Text("\(rush.hitCount)匹・\(TripDateText.duration(from: rush.startedAt, to: rush.endedAt))")
+                                    .font(.system(size: 13))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PhonePalette.textSub)
+                            }
+                            .phoneListRow()
+                        }
+                    }
+
+                    if let silence = rhythm.longestSilence {
+                        HStack(spacing: 8) {
+                            Text("最長の沈黙")
+                                .font(.system(size: 13, weight: .semibold))
+                                .foregroundStyle(PhonePalette.text)
+                            Spacer()
+                            Text("\(TripDateText.duration(from: silence.startedAt, to: silence.endedAt))（\(TripDateText.time(silence.startedAt, timeZoneID: trip.timeZoneID))〜\(TripDateText.time(silence.endedAt, timeZoneID: trip.timeZoneID))）")
+                                .font(.system(size: 13))
+                                .monospacedDigit()
+                                .foregroundStyle(PhonePalette.textSub)
+                        }
+                        .phoneListRow()
+                    }
+
+                    Text("ペース")
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(PhonePalette.text)
+                        .phoneListRow()
+                    ForEach(pace, id: \.elapsedHour) { bucket in
+                        FlatBarRow(
+                            label: "開始\(bucket.elapsedHour + 1)時間目",
+                            value: bucket.count,
+                            maxValue: maxPace,
+                            valueText: "\(bucket.count)匹"
+                        )
+                        .phoneListRow()
+                    }
+                }
+            }
+        } header: {
+            Text("釣行の流れ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        } footer: {
+            if FeatureGate.canUseAnalysis(plan: model.entitlement.plan) {
+                Text("ラッシュ区間は、間隔15分以内で3匹以上続いた区間です。")
+                    .foregroundStyle(PhonePalette.textSub)
+            }
+        }
     }
 
     // MARK: - メモ

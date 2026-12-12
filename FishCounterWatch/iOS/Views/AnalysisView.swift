@@ -6,8 +6,10 @@ import FishingCore
 /// KPI（釣行数／総匹数／1回平均／自己ベスト）、魚種別（累計・構成比）、
 /// 月別推移、時間帯別に加え、フェーズB-2 の高度分析（潮まわり別、
 /// 転流点まわりの分布、潮×時間帯クロス集計、場所別、日別、
-/// 同じ条件の釣行、サイズ記録）。集計は FishingCore の
-/// `TripAnalytics` / `TideAnalytics`（純関数）が担い、ここは表示に徹する。
+/// 同じ条件の釣行、サイズ記録）と、釣行内リズム分析（ペース、
+/// ラッシュ区間、沈黙時間。プロ分析の追加分）。集計は FishingCore の
+/// `TripAnalytics` / `TideAnalytics` / `TripRhythmAnalytics`（純関数）が
+/// 担い、ここは表示に徹する。
 ///
 /// 原則: 予測・断定・おすすめは出さない。事実と分布だけを並べる。
 /// 数字には単位（匹・回・cm 等）を付け、見出しに母数注記（n= 等）は
@@ -26,12 +28,16 @@ struct AnalysisView: View {
                 speciesSection
                 monthlySection
                 hourlySection
+                paceSection
+                rushSection
+                silenceSection
                 tideNameSection
                 turningPointSection
                 tidePhaseSection
                 placeSection
                 dailySection
                 similarSection
+                carteSection
                 sizeBestSection
                 tideAttributionSection
             } else {
@@ -49,6 +55,9 @@ struct AnalysisView: View {
         .scrollContentBackground(.hidden)
         .background(PhonePalette.bg)
         .navigationTitle("分析")
+        .navigationDestination(for: UUID.self) { tripID in
+            TripDetailView(tripID: tripID)
+        }
         .onAppear { model.reload() }
         .refreshable { model.reload() }
     }
@@ -221,6 +230,123 @@ struct AnalysisView: View {
         } header: {
             Text("時間帯別").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
+    }
+
+    // MARK: - ペース（経過時間。プロ分析の追加分）
+
+    private var paceSection: some View {
+        let totals = TripRhythmAnalytics.elapsedHourTotals(
+            trips: finishedTrips, hits: allHits)
+        let maxCount = totals.map(\.totalCount).max() ?? 0
+        return Section {
+            if totals.isEmpty {
+                Text("データが貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(totals, id: \.elapsedHour) { bucket in
+                    FlatBarRow(
+                        label: "開始\(bucket.elapsedHour + 1)時間目",
+                        value: bucket.totalCount,
+                        maxValue: maxCount,
+                        valueText: "\(bucket.totalCount)匹"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("ペース").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - ラッシュ区間（プロ分析の追加分）
+
+    private var rushSection: some View {
+        let distribution = TripRhythmAnalytics.rushDurationDistribution(
+            trips: finishedTrips, hits: allHits)
+        let total = distribution.map(\.count).reduce(0, +)
+        let maxCount = distribution.map(\.count).max() ?? 0
+        return Section {
+            if total == 0 {
+                Text("ラッシュ区間が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(distribution.enumerated()), id: \.offset) { _, bucket in
+                    FlatBarRow(
+                        label: Self.durationBucketLabel(bucket),
+                        value: bucket.count,
+                        maxValue: maxCount,
+                        valueText: "\(bucket.count)区間"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("ラッシュ区間").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        } footer: {
+            Text("ラッシュ区間は、間隔15分以内で3匹以上続いた区間です。")
+                .foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 沈黙時間（プロ分析の追加分）
+
+    private var silenceSection: some View {
+        let distribution = TripRhythmAnalytics.longestSilenceDistribution(
+            trips: finishedTrips, hits: allHits)
+        let total = distribution.map(\.count).reduce(0, +)
+        let maxCount = distribution.map(\.count).max() ?? 0
+        return Section {
+            if total == 0 {
+                Text("ヒットのある釣行が貯まると表示されます")
+                    .font(.system(size: 13))
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+            } else {
+                ForEach(Array(distribution.enumerated()), id: \.offset) { _, bucket in
+                    FlatBarRow(
+                        label: Self.durationBucketLabel(bucket),
+                        value: bucket.count,
+                        maxValue: maxCount,
+                        valueText: "\(bucket.count)回"
+                    )
+                    .phoneListRow()
+                }
+            }
+        } header: {
+            Text("沈黙時間").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        } footer: {
+            Text("釣行ごとに、ヒットの無かった最長の区間の長さです。")
+                .foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    /// 長さ分布バケットの表示ラベル（例: "10分未満" / "10〜20分" / "30分以上"）。
+    private static func durationBucketLabel(
+        _ bucket: TripRhythmAnalytics.DurationBucket
+    ) -> String {
+        let lower = shortDurationText(bucket.lowerBound)
+        if bucket.lowerBound == 0, let upper = bucket.upperBound {
+            return "\(shortDurationText(upper))未満"
+        }
+        if let upper = bucket.upperBound {
+            return "\(lower)〜\(shortDurationText(upper))"
+        }
+        return "\(lower)以上"
+    }
+
+    /// 分布ラベル用の短い時間表記（"10分" / "1時間" / "2時間"）。
+    private static func shortDurationText(_ seconds: TimeInterval) -> String {
+        let minutes = Int(seconds) / 60
+        if minutes >= 60 {
+            return minutes % 60 == 0
+                ? "\(minutes / 60)時間"
+                : "\(minutes / 60)時間\(minutes % 60)分"
+        }
+        return "\(minutes)分"
     }
 
     // MARK: - 潮まわり別（フェーズB-2）
@@ -461,6 +587,41 @@ struct AnalysisView: View {
             }
         } header: {
             Text("同じ条件の釣行").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
+        }
+    }
+
+    // MARK: - 釣行カルテへの導線（プロ分析の追加分）
+
+    /// 分析タブから自分の釣行カルテ（履歴詳細の潮汐グラフ＋リズム表示）へ
+    /// 辿るための導線。新しい順に直近5件を出す。
+    private var carteSection: some View {
+        let recent = finishedTrips
+            .sorted { lhs, rhs in
+                if lhs.startedAt != rhs.startedAt { return lhs.startedAt > rhs.startedAt }
+                return lhs.id.uuidString < rhs.id.uuidString
+            }
+            .prefix(5)
+        return Section {
+            ForEach(Array(recent), id: \.id) { trip in
+                NavigationLink(value: trip.id) {
+                    HStack(spacing: 8) {
+                        Text(TripDateText.monthDay(trip.startedAt, timeZoneID: trip.timeZoneID))
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.text)
+                        Text(trip.kind.phoneLabel)
+                            .font(.system(size: 13))
+                            .foregroundStyle(PhonePalette.textSub)
+                        Spacer()
+                        Text("\(model.totalCount(for: trip))匹")
+                            .font(.system(size: 13, weight: .semibold))
+                            .monospacedDigit()
+                            .foregroundStyle(PhonePalette.text)
+                    }
+                }
+                .phoneListRow()
+            }
+        } header: {
+            Text("釣行カルテ").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 
