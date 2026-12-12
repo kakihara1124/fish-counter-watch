@@ -232,14 +232,14 @@ def main():
     for phone in CONTACT_PHONE_CANDIDATES:
         attrs = dict(review_attrs, contactPhone=phone)
         if detail_id:
-            body = {"data": {"type": "appStoreVersionReviewDetails", "id": detail_id,
+            body = {"data": {"type": "appStoreReviewDetails", "id": detail_id,
                              "attributes": attrs}}
-            st2, resp2 = c.request("PATCH", f"/v1/appStoreVersionReviewDetails/{detail_id}", body=body)
+            st2, resp2 = c.request("PATCH", f"/v1/appStoreReviewDetails/{detail_id}", body=body)
         else:
-            body = {"data": {"type": "appStoreVersionReviewDetails", "attributes": attrs,
+            body = {"data": {"type": "appStoreReviewDetails", "attributes": attrs,
                              "relationships": {
                                  "appStoreVersion": rel("appStoreVersions", vid)}}}
-            st2, resp2 = c.request("POST", "/v1/appStoreVersionReviewDetails", body=body)
+            st2, resp2 = c.request("POST", "/v1/appStoreReviewDetails", body=body)
         if st2 in (200, 201) and resp2.get("data"):
             detail_id = resp2["data"]["id"]
             print(f"  SAVED review detail (phone format {phone!r}) id={detail_id}")
@@ -267,7 +267,7 @@ def main():
     else:
         report_errors("VERIFY version", st, vchk)
     if detail_id:
-        st, dchk = c.request("GET", f"/v1/appStoreVersionReviewDetails/{detail_id}")
+        st, dchk = c.request("GET", f"/v1/appStoreReviewDetails/{detail_id}")
         if st == 200 and dchk.get("data"):
             da = dchk["data"]["attributes"]
             print(f"VERIFY review detail: firstName={da.get('contactFirstName')} "
@@ -308,12 +308,12 @@ def main():
                       f"descLen={len(la.get('description') or '')} state={la.get('state')}")
             prices, pst, praw = c.get_all(
                 f"/v1/subscriptions/{s['id']}/prices",
-                params={"limit": 50, "include": "appPricePoint,territory"})
+                params={"limit": 50, "include": "subscriptionPricePoint,territory"})
             pinc = {(i["type"], i["id"]): i for i in praw.get("included", [])} if isinstance(praw, dict) else {}
             print(f"    prices: {len(prices)} (GET HTTP {pst})")
             for pr in prices:
                 rels = pr.get("relationships") or {}
-                pp = pinc.get(("appPricePoints", ((rels.get("appPricePoint") or {}).get("data") or {}).get("id")), {})
+                pp = pinc.get(("subscriptionPricePoints", ((rels.get("subscriptionPricePoint") or {}).get("data") or {}).get("id")), {})
                 terr = ((rels.get("territory") or {}).get("data") or {}).get("id")
                 print(f"      territory={terr} price={pp.get('attributes', {}).get('customerPrice')} "
                       f"startDate={pr.get('attributes', {}).get('startDate')}")
