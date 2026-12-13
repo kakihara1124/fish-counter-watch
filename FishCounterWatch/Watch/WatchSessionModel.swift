@@ -282,6 +282,9 @@ final class WatchSessionModel {
             }
             trip = active
             reloadTripData()
+            // 釣行が生きている間はタップごとのGPS記録の継続更新を回す
+            // （開始・復元経路と同じ。冪等なので毎回呼んでよい）。
+            locationProvider.startContinuousUpdates()
             if screen == .start || screen == .startSpecies || screen == .startField {
                 screen = .counter
             } else if screen == .createSpecies,
@@ -296,6 +299,7 @@ final class WatchSessionModel {
             }
         } else if trip != nil {
             // 進行中だった釣行がリモートで消えた（全データ削除・削除同期）。
+            locationProvider.stopContinuousUpdates()
             clearTripPlan(for: trip!.id)
             trip = nil
             hits = []
@@ -391,6 +395,8 @@ final class WatchSessionModel {
         // 開始時に座標を取り逃したまま復元された釣行は、ここで再取得を
         // 試みる（項目30）。
         captureLocationIfNeeded()
+        // 復元した釣行でもタップごとのGPS記録が効くよう、継続更新を回す。
+        locationProvider.startContinuousUpdates()
     }
 
     private func storedTripPlan(for tripID: UUID) -> SubscriptionPlan? {
@@ -687,6 +693,9 @@ final class WatchSessionModel {
             // （重大-1 対応: 従来は最初の +1 まで前回釣行の値を出し続けた）。
             ComplicationSnapshotWriter.refresh(repository: repository)
             captureStartLocation(for: newTrip.id)
+            // 釣行中は位置の継続更新を回し、最新 fix を +1 へ付ける
+            // （タップごとのGPS記録。電池配慮の設定はプロバイダ側）。
+            locationProvider.startContinuousUpdates()
         } catch {
             // 開始できない場合は W1 に留まる（現場では再タップが最速の復旧）。
         }
@@ -815,6 +824,16 @@ final class WatchSessionModel {
 
     // MARK: - W2: カウント操作
 
+    /// +1 の瞬間にヒットへ付ける座標（タップごとのGPS記録）。
+    ///
+    /// プロバイダが保持する最新 fix のスナップショットを同期的に読むだけ
+    /// で、GPS 取得は一切待たない。fix が無い／古い／精度不足なら nil
+    /// （＝座標なしでヒットを記録する。失敗にはしない）。
+    private func currentHitCoordinate() -> GeoCoordinate? {
+        HitCoordinateCapture.coordinateToAttach(
+            fix: locationProvider.latestFix, at: Date())
+    }
+
     /// +1（ネットイン／船に上がった瞬間に押す。上がった数だけを数える）。
     ///
     /// 振動の振り分け:
@@ -825,7 +844,9 @@ final class WatchSessionModel {
         guard let trip, let speciesID = currentSpeciesID else { return }
         let statusBefore = limitStatus
         do {
-            _ = try repository.addHit(tripID: trip.id, speciesID: speciesID, origin: .watch)
+            _ = try repository.addHit(
+                tripID: trip.id, speciesID: speciesID, origin: .watch,
+                coordinate: currentHitCoordinate())
         } catch {
             return
         }
@@ -871,7 +892,8 @@ final class WatchSessionModel {
         guard let trip, let speciesID = currentSpeciesID else { return }
         do {
             _ = try repository.addHit(
-                tripID: trip.id, speciesID: speciesID, isKept: false, origin: .watch)
+                tripID: trip.id, speciesID: speciesID, isKept: false, origin: .watch,
+                coordinate: currentHitCoordinate())
         } catch {
             return
         }
@@ -913,6 +935,8 @@ final class WatchSessionModel {
         // サマリー表示用に、状態をクリアする前の合計と内訳を控える。
         let summary = (total: totalCount, rows: breakdown)
         _ = try? repository.finishTrip(tripID: trip.id)
+        // 釣行が終われば位置の継続更新も止める（電池配慮: 回すのは釣行中のみ）。
+        locationProvider.stopContinuousUpdates()
         clearTripPlan(for: trip.id)
         if let speciesID = currentSpeciesID {
             saveLastUsedSpecies(speciesID)

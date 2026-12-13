@@ -371,18 +371,24 @@ struct TripDetailView: View {
                 }
             }
 
-            if let latitude = trip.latitude, let longitude = trip.longitude {
+            // 地図に出す座標: 開始地点（あれば）＋座標つきヒットのピン
+            // （タップごとのGPS記録。2026-12-14）。開始座標が無い釣行でも
+            // ヒット座標があれば地図を出す。
+            if let center = mapCenterCoordinate(for: trip) {
                 // 開始地点の地図（2026-12-11 実機フィードバック項目3）。
-                // Apple Map に開始地点のピンを出す。座標はこの端末内の
+                // Apple Map に開始地点とヒットのピンを出す。座標はこの端末内の
                 // 表示にのみ使い、共有画像・CSV には含めない（従来原則）。
                 // リストのスクロールと競合しないよう操作は無効化する。
-                let coordinate = CLLocationCoordinate2D(
-                    latitude: latitude, longitude: longitude)
                 Map(initialPosition: .region(MKCoordinateRegion(
-                    center: coordinate,
+                    center: center,
                     span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
                 ))) {
-                    Marker("開始地点", coordinate: coordinate)
+                    if let startCoordinate = startCoordinate(for: trip) {
+                        Marker("開始地点", coordinate: startCoordinate)
+                    }
+                    ForEach(Array(hitCoordinates(for: trip).enumerated()), id: \.offset) { _, coordinate in
+                        Marker("ヒット", coordinate: coordinate)
+                    }
                 }
                 .mapControlVisibility(.hidden)
                 .allowsHitTesting(false)
@@ -392,7 +398,7 @@ struct TripDetailView: View {
                 .listRowBackground(PhonePalette.surface)
                 .listRowSeparator(.hidden)
 
-                Text("GPS記録あり（開始時の座標は端末内のみに保存されています）")
+                Text("GPS記録あり（座標は端末内のみに保存されています）")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
@@ -411,6 +417,28 @@ struct TripDetailView: View {
         } header: {
             Text("場所").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
+    }
+
+    /// 地図の開始地点座標（釣行開始時の GPS。無ければ nil）。
+    private func startCoordinate(for trip: Trip) -> CLLocationCoordinate2D? {
+        guard let latitude = trip.latitude, let longitude = trip.longitude
+        else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    /// 地図に出すヒットの座標（座標を持つヒットだけ。タップごとのGPS記録）。
+    private func hitCoordinates(for trip: Trip) -> [CLLocationCoordinate2D] {
+        model.validHits(for: trip.id).compactMap { hit in
+            guard let latitude = hit.latitude, let longitude = hit.longitude
+            else { return nil }
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }
+    }
+
+    /// 地図の中心: 開始地点を優先し、無ければ最初のヒット座標。
+    /// どちらも無ければ nil（地図自体を出さない）。
+    private func mapCenterCoordinate(for trip: Trip) -> CLLocationCoordinate2D? {
+        startCoordinate(for: trip) ?? hitCoordinates(for: trip).first
     }
 
     // MARK: - ヒット記録

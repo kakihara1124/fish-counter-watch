@@ -28,6 +28,15 @@ public final class Hit {
     public var sizeCm: Double? = nil
     public var origin: HitOrigin = HitOrigin.watch
 
+    /// +1 の瞬間に付いた GPS 座標（端末内のみ。共有画像・CSV・JSON 書き出し
+    /// には絶対に含めない）。釣行中保持している最新 fix のスナップショットを
+    /// `HitCoordinateCapture` の判定を通った場合だけ記録する。座標が無い／
+    /// 古い場合は nil のままヒットを記録する（2026-12-14 追加）。
+    /// 追加は lightweight migration 前提（Optional・デフォルト nil、
+    /// SchemaV1 への追加のみの既存方針）。
+    public var latitude: Double? = nil
+    public var longitude: Double? = nil
+
     /// リリース扱いかどうか（`isKept` の反転。UI 表示用）。
     public var isReleased: Bool { !isKept }
 
@@ -39,7 +48,9 @@ public final class Hit {
         timeZoneID: String = TimeZone.current.identifier,
         isKept: Bool = true,
         sizeCm: Double? = nil,
-        origin: HitOrigin = .watch
+        origin: HitOrigin = .watch,
+        latitude: Double? = nil,
+        longitude: Double? = nil
     ) {
         self.id = id
         self.createdAt = caughtAt
@@ -51,5 +62,7 @@ public final class Hit {
         self.isKept = isKept
         self.sizeCm = sizeCm
         self.origin = origin
+        self.latitude = latitude
+        self.longitude = longitude
     }
 }

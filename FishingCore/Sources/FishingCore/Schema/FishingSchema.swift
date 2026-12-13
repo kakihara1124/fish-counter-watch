@@ -17,6 +17,9 @@ public enum FishingSchemaV1: VersionedSchema {
         // で追加。同期台帳モデル追加の前例に倣い V1 へ追加し lightweight
         // migration とする。Trip.fieldID の追加（Optional・デフォルト nil）
         // も同じく lightweight で収まる。
+        // Hit.latitude / longitude（タップごとのGPS記録。2026-12-14）も
+        // Optional・デフォルト nil の追加のため、同じく V1 への追加のみで
+        // lightweight migration に収まる。
         [Trip.self, Hit.self, Species.self, Place.self, Field.self, SyncPendingEvent.self, SyncAppliedMark.self, SyncDeletionEpochRecord.self]
     }
 }
