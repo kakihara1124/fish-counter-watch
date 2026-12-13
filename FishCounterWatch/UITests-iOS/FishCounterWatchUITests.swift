@@ -349,4 +349,94 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(shareRow.waitForExistence(timeout: 10), "JSONを共有の行が表示されませんでした")
         takeScreenshot(app, name: "ios-21-json-share-row")
     }
+
+    /// 詳細を開く共通手順（履歴タブ→行タップ→詳細）。
+    private func openDetail(_ app: XCUIApplication, cellLabel: String) {
+        app.buttons["履歴"].tap()
+        XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
+        let cell = app.cells.containing(
+            NSPredicate(format: "label CONTAINS %@", cellLabel)
+        ).firstMatch
+        if cell.waitForExistence(timeout: 10) {
+            cell.tap()
+        } else {
+            let button = app.buttons.containing(
+                NSPredicate(format: "label CONTAINS %@", cellLabel)
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(cellLabel) の釣行行が見つかりません")
+            button.tap()
+        }
+        XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
+    }
+
+    private func scrollUntilExists(_ app: XCUIApplication, _ element: XCUIElement, maxSwipes: Int = 10) {
+        for _ in 0..<maxSwipes where !element.exists {
+            app.swipeUp()
+        }
+    }
+
+    /// 項目29 の再現・回帰テスト: 釣行詳細の「ヒットを追加」フォームで
+    /// 「追加する」を押すと、魚種リストが開くことなくヒットが追加され、
+    /// フォームが閉じること（修正前は Picker を含む1行構造のため、
+    /// 行全体が Picker のタップ対象になりリストが開いてしまっていた）。
+    func test12AddHitFromDetailForm() {
+        let app = launchSeeded()
+        openDetail(app, cellLabel: "東京湾")
+
+        let addButton = app.buttons["ヒットを追加"]
+        scrollUntilExists(app, addButton)
+        XCTAssertTrue(addButton.waitForExistence(timeout: 10), "ヒットを追加ボタンが見つかりません")
+        addButton.tap()
+
+        let submitButton = app.buttons["追加する"]
+        scrollUntilExists(app, submitButton, maxSwipes: 4)
+        XCTAssertTrue(submitButton.waitForExistence(timeout: 10), "追加するボタンが見つかりません")
+        takeScreenshot(app, name: "ios-22-add-hit-form")
+        submitButton.tap()
+
+        // 魚種の選択リストへ遷移していないこと（＝詳細に留まっていること）。
+        XCTAssertTrue(
+            app.navigationBars["釣行詳細"].waitForExistence(timeout: 10),
+            "追加するを押したら詳細から離れてしまいました（魚種リストが開いた疑い）")
+        // フォームが閉じていること。
+        XCTAssertFalse(app.buttons["追加する"].exists, "追加後もフォームが開いたままです")
+        // 件数が 7 件 → 8 件に増えていること（見出しで確認）。
+        let header = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "ヒット記録（8 件）")
+        ).firstMatch
+        scrollUntilExists(app, header, maxSwipes: 6)
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "ヒット件数が増えていません")
+        takeScreenshot(app, name: "ios-23-add-hit-done")
+    }
+
+    /// 項目30 の再現・回帰テスト: 釣行詳細の場所セクションで、場所名を
+    /// 入力して「設定」を押すと場所が設定され、設定済みの状態が
+    /// 画面ではっきり分かること。
+    func test13SetPlaceNameInDetail() {
+        let app = launchSeeded()
+        // 場所未設定の釣行（14日前・メバルを含む行）を開く。
+        openDetail(app, cellLabel: "メバル")
+
+        let placeField = app.textFields.matching(
+            NSPredicate(format: "placeholderValue CONTAINS %@", "場所名")
+        ).firstMatch
+        scrollUntilExists(app, placeField)
+        XCTAssertTrue(placeField.waitForExistence(timeout: 10), "場所名の入力欄が見つかりません")
+        placeField.tap()
+        placeField.typeText("Jaws")
+
+        let setButton = app.buttons["設定"]
+        XCTAssertTrue(setButton.waitForExistence(timeout: 10), "設定ボタンが見つかりません")
+        setButton.tap()
+
+        // 設定済みの状態が明示されること（設定済み表示＋未設定に戻す導線）。
+        let setState = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Jaws")
+        ).firstMatch
+        XCTAssertTrue(setState.waitForExistence(timeout: 10), "設定した場所名が画面に表示されません")
+        XCTAssertTrue(
+            app.buttons["未設定に戻す"].waitForExistence(timeout: 10),
+            "設定後に「未設定に戻す」が表示されません")
+        takeScreenshot(app, name: "ios-24-place-set")
+    }
 }
