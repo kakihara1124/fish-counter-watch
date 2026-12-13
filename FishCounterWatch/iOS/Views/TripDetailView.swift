@@ -5,11 +5,14 @@ import FishingCore
 
 /// 釣行詳細。履歴の本体であり、事後修正の場所（要件の決定事項）。
 ///
-/// できること: ヒットの追加・削除、魚種の付け替え、サイズ入力（単位設定に従う）、
+/// できること: ヒットの削除、魚種の付け替え、サイズ入力（単位設定に従う）、
 /// キープ／リリース切替、場所の後付け（場所名の直接入力・未設定に戻す）、
 /// メモ編集、釣行の削除（ページ内2段階確認）。
 /// 釣行種別（kind）はフィールドの付け替えに追随する（項目27で種別
 /// セグメントを削除。フィールド側の kind が正）。
+/// なお詳細からの「ヒットの追加」は、項目29（追加できない不具合）を受けて
+/// 2026-12-14 のユーザー決定で機能自体を削除した。新規ヒットの追加導線は
+/// 持たない（手動記録フォームは釣行そのものの作成であり別機能として存続）。
 struct TripDetailView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -25,10 +28,6 @@ struct TripDetailView: View {
     /// ための編集フラグ（項目30: 設定できても見た目が変わらず
     /// 「設定できない」と感じられたため、状態を明示する）。
     @State private var editingPlace = false
-    @State private var showAddHit = false
-    @State private var addHitSpeciesID: UUID?
-    @State private var addHitDate = Date()
-    @State private var addHitKept = true
     @State private var pendingDeleteHitID: UUID?
     @State private var sizeEditHitID: UUID?
     @State private var confirmDeleteTrip = false
@@ -422,22 +421,6 @@ struct TripDetailView: View {
             ForEach(hits, id: \.id) { hit in
                 hitRow(trip: trip, hit: hit)
             }
-
-            Button {
-                prepareAddHit(trip)
-                showAddHit = true
-            } label: {
-                HStack {
-                    Image(systemName: "plus.circle")
-                    Text("ヒットを追加")
-                }
-                .foregroundStyle(PhonePalette.accent)
-            }
-            .phoneListRow()
-
-            if showAddHit {
-                addHitFormRows(trip)
-            }
         } header: {
             Text("ヒット記録（\(hits.count) 件）").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
@@ -537,62 +520,6 @@ struct TripDetailView: View {
             }
         }
         .phoneListRow()
-    }
-
-    /// ヒット追加フォーム（項目29で構造を修正）。
-    ///
-    /// 以前は Picker・DatePicker・Toggle・ボタンを1つの List 行
-    /// （VStack）に詰め込んでいた。SwiftUI の List では Picker を含む行
-    /// 全体が Picker のタップ対象になるため、「追加する」を押しても
-    /// 魚種の選択リストが開いてしまい、追加できなかった（実機報告）。
-    /// コントロールごとに独立した行へ分け、行全体が1つのコントロールの
-    /// タップ対象になる標準の形にする。ボタン同士の誤発火を防ぐため
-    /// ボタンには borderless スタイルを明示する。
-    @ViewBuilder
-    private func addHitFormRows(_ trip: Trip) -> some View {
-        Picker("魚種", selection: $addHitSpeciesID) {
-            Text("選択してください").tag(UUID?.none)
-            ForEach(model.orderedCandidates(mode: .frequency), id: \.id) { species in
-                Text(species.name).tag(UUID?.some(species.id))
-            }
-        }
-        .phoneListRow()
-
-        DatePicker("時刻", selection: $addHitDate, displayedComponents: [.date, .hourAndMinute])
-            .phoneListRow()
-
-        Toggle("キープ", isOn: $addHitKept)
-            .tint(PhonePalette.action)
-            .phoneListRow()
-
-        HStack {
-            Button("追加する") {
-                guard let speciesID = addHitSpeciesID else { return }
-                model.addManualHit(
-                    tripID: trip.id, speciesID: speciesID,
-                    caughtAt: addHitDate, isKept: addHitKept
-                )
-                showAddHit = false
-            }
-            .buttonStyle(.borderless)
-            .disabled(addHitSpeciesID == nil)
-            .foregroundStyle(PhonePalette.accent)
-            Spacer()
-            Button("閉じる") { showAddHit = false }
-                .buttonStyle(.borderless)
-                .foregroundStyle(PhonePalette.textSub)
-        }
-        .phoneListRow()
-    }
-
-    private func prepareAddHit(_ trip: Trip) {
-        if addHitSpeciesID == nil {
-            addHitSpeciesID = model.currentSpeciesByTrip[trip.id]
-                ?? trip.currentSpeciesID
-                ?? model.orderedCandidates(mode: .frequency).first?.id
-        }
-        addHitDate = trip.endedAt ?? Date()
-        addHitKept = true
     }
 
     // MARK: - 釣行カルテ（潮汐グラフ。2026-12-11 項目2でフェーズB-2から前倒し）

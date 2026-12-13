@@ -386,38 +386,29 @@ final class FishCounterWatchUITests: XCTestCase {
         }
     }
 
-    /// 項目29 の再現・回帰テスト: 釣行詳細の「ヒットを追加」フォームで
-    /// 「追加する」を押すと、魚種リストが開くことなくヒットが追加され、
-    /// フォームが閉じること（修正前は Picker を含む1行構造のため、
-    /// 行全体が Picker のタップ対象になりリストが開いてしまっていた）。
-    func test12AddHitFromDetailForm() {
+    /// 項目29 の方針変更（2026-12-14、ユーザー決定）: 釣行詳細の
+    /// 「ヒットを追加」機能は、直して残すのではなく機能自体を削除した。
+    /// 詳細にヒット追加の導線が存在しないことと、既存ヒットの事後編集
+    /// （この画面の本筋）が残っていることを固定する回帰テスト。
+    func test12NoAddHitEntryInDetail() {
         let app = launchSeeded()
         openDetail(app, cellLabel: "東京湾")
 
-        let addButton = app.buttons["ヒットを追加"]
-        scrollUntilExists(app, addButton)
-        XCTAssertTrue(addButton.waitForExistence(timeout: 10), "ヒットを追加ボタンが見つかりません")
-        addButton.tap()
-
-        let submitButton = app.buttons["追加する"]
-        scrollUntilExists(app, submitButton, maxSwipes: 4)
-        XCTAssertTrue(submitButton.waitForExistence(timeout: 10), "追加するボタンが見つかりません")
-        takeScreenshot(app, name: "ios-22-add-hit-form")
-        submitButton.tap()
-
-        // 魚種の選択リストへ遷移していないこと（＝詳細に留まっていること）。
-        XCTAssertTrue(
-            app.navigationBars["釣行詳細"].waitForExistence(timeout: 10),
-            "追加するを押したら詳細から離れてしまいました（魚種リストが開いた疑い）")
-        // フォームが閉じていること。
-        XCTAssertFalse(app.buttons["追加する"].exists, "追加後もフォームが開いたままです")
-        // 件数が 7 件 → 8 件に増えていること（見出しで確認）。
+        // ヒット記録セクション自体は存在する（既存ヒットの表示・編集は残る）。
         let header = app.staticTexts.matching(
-            NSPredicate(format: "label CONTAINS %@", "ヒット記録（8 件）")
+            NSPredicate(format: "label CONTAINS %@", "ヒット記録")
         ).firstMatch
-        scrollUntilExists(app, header, maxSwipes: 6)
-        XCTAssertTrue(header.waitForExistence(timeout: 10), "ヒット件数が増えていません")
-        takeScreenshot(app, name: "ios-23-add-hit-done")
+        scrollUntilExists(app, header)
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "ヒット記録セクションが見つかりません")
+
+        // 画面をひと通りスクロールしても「ヒットを追加」導線が出てこないこと。
+        let addButton = app.buttons["ヒットを追加"]
+        for _ in 0..<6 where !addButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertFalse(addButton.exists, "「ヒットを追加」ボタンが残っています（項目29で削除決定）")
+        XCTAssertFalse(app.buttons["追加する"].exists, "ヒット追加フォームのボタンが残っています")
+        takeScreenshot(app, name: "ios-22-detail-no-add-hit")
     }
 
     /// 項目30 の再現・回帰テスト: 釣行詳細の場所セクションで、場所名を
