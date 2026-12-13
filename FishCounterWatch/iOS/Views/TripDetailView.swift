@@ -1037,18 +1037,89 @@ struct TideChartData {
 
 /// タイドグラフ本体（Swift Charts）。詳細のインライン表示と拡大表示で
 /// 同じ描画を使う。配色は夜の海パレット（PhonePalette）に従う。
+///
+/// 拡大表示（scrollable）では横スクロールに加え、ピンチでの拡大・縮小が
+/// できる（項目31追加要望 2026-12-14）。拡大は時間軸のみが対象で、中心は
+/// 表示中ウィンドウの中央。縦軸（潮位）は全体範囲で固定し、拡大・スクロール
+/// で目盛りが動かないようにする。ズームの計算とクランプは FishingCore の
+/// `TideChartZoom` が担う。ズーム状態は @State のため、拡大表示を閉じて
+/// 開き直すと初期表示（範囲の末尾側・既定の表示幅）に戻る。ダブルタップでも
+/// 初期表示に戻せる。
 struct TideChartView: View {
     let data: TideChartData
     let scrollable: Bool
+
+    /// 拡大表示のズーム状態（表示幅と表示開始時刻）。
+    @State private var visibleLength: TimeInterval
+    @State private var scrollStart: Date
+    /// ピンチ開始時点のウィンドウ（倍率計算の基準。ジェスチャ中だけ保持）。
+    @State private var pinchBase: TideChartZoom.Window?
+
+    init(data: TideChartData, scrollable: Bool) {
+        self.data = data
+        self.scrollable = scrollable
+        let initial = TideChartZoom.initialWindow(
+            rangeStart: data.dayStart,
+            rangeLength: data.rangeLength,
+            initialLength: data.initialVisibleLength)
+        _visibleLength = State(initialValue: initial.length)
+        _scrollStart = State(initialValue: initial.start)
+    }
 
     var body: some View {
         if scrollable {
             chart
                 .chartScrollableAxes(.horizontal)
-                .chartXVisibleDomain(length: data.initialVisibleLength)
+                .chartXVisibleDomain(length: visibleLength)
+                .chartScrollPosition(x: $scrollStart)
+                .chartYScale(domain: yDomain)
+                .gesture(pinchGesture)
+                .onTapGesture(count: 2) { resetZoom() }
         } else {
             chart
         }
+    }
+
+    /// 縦軸（潮位 cm）の固定ドメイン。拡大表示でのみ使い、全体の最下限は
+    /// 0 を含める（現行表示の見た目を踏襲）。上限は最大潮位に余白を足す。
+    private var yDomain: ClosedRange<Double> {
+        let levels = data.hourly.map { Double($0.level) }
+            + data.hitPoints.map(\.level)
+        guard let maxLevel = levels.max() else { return 0...300 }
+        let minLevel = levels.min() ?? 0
+        let lower = minLevel >= 0 ? 0.0 : minLevel - 10
+        return lower...(maxLevel + 20)
+    }
+
+    /// ピンチでの拡大・縮小。中心はジェスチャ開始時点の表示中央。
+    /// 拡大中もドラッグでの移動は Charts のスクロールが担う。
+    private var pinchGesture: some Gesture {
+        MagnifyGesture()
+            .onChanged { value in
+                let base = pinchBase ?? TideChartZoom.Window(
+                    start: scrollStart, length: visibleLength)
+                if pinchBase == nil { pinchBase = base }
+                let window = TideChartZoom.pinchedWindow(
+                    rangeStart: data.dayStart,
+                    rangeLength: data.rangeLength,
+                    base: base,
+                    magnification: value.magnification,
+                    anchor: base.center)
+                visibleLength = window.length
+                scrollStart = window.start
+            }
+            .onEnded { _ in pinchBase = nil }
+    }
+
+    /// 初期表示（範囲の末尾側・既定の表示幅）に戻す。
+    private func resetZoom() {
+        let initial = TideChartZoom.initialWindow(
+            rangeStart: data.dayStart,
+            rangeLength: data.rangeLength,
+            initialLength: data.initialVisibleLength)
+        visibleLength = initial.length
+        scrollStart = initial.start
+        pinchBase = nil
     }
 
     private var chart: some View {
@@ -1140,7 +1211,9 @@ struct TideChartView: View {
 }
 
 /// タイドグラフの拡大表示（項目31）。フルスクリーンで大きく表示し、
-/// 横スクロールで期間をたどれる。背景・配色は夜の海パレットのまま。
+/// 横スクロールで期間をたどれる。ピンチで時間軸を拡大・縮小でき、
+/// ダブルタップで初期表示に戻る（項目31追加要望 2026-12-14）。
+/// 背景・配色は夜の海パレットのまま。
 struct TideZoomView: View {
     @Environment(\.dismiss) private var dismiss
 
@@ -1161,6 +1234,7 @@ struct TideZoomView: View {
                 }
 
                 TideChartView(data: data, scrollable: true)
+                    .accessibilityIdentifier("tideZoomChart")
                     .frame(height: 400)
                     .padding(12)
                     .background(
@@ -1194,7 +1268,7 @@ struct TideZoomView: View {
                     }
                 }
 
-                Text("左右にスクロールして見られます（気象庁のデータを使用）")
+                Text("ピンチで拡大・縮小、左右にスクロールして見られます（気象庁のデータを使用）")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
             }

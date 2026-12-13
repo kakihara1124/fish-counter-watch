@@ -1,0 +1,97 @@
+import Foundation
+
+/// タイドグラフ拡大表示のズーム計算（純粋関数）。
+///
+/// 拡大表示（項目31）の表示ウィンドウ（開始時刻＋表示幅）を、ピンチ操作の
+/// 倍率から計算する。View 側は状態としてウィンドウを持つだけで、クランプ
+/// （拡大しすぎ・縮小しすぎ・範囲外へのはみ出し防止）はここで担保する。
+///
+/// 仕様:
+/// - 表示幅の下限は `minimumVisibleLength`（1時間）。ヒットの密集部分を
+///   詳しく見る用途には十分で、毎時潮位の点間隔（1時間）を下回らない。
+/// - 表示幅の上限は範囲全体。これより広く（全体より小さく）はしない。
+/// - 初期ウィンドウは範囲の末尾側に寄せる（ビルド122までの拡大表示が
+///   末尾側を表示していた挙動の踏襲。直近のヒットが見える側を初期表示にする）。
+/// - ピンチの中心（アンカー）のウィンドウ内での相対位置は操作後も保たれる。
+public enum TideChartZoom {
+
+    /// 表示幅の下限（秒）。
+    public static let minimumVisibleLength: TimeInterval = 3600
+
+    /// 表示ウィンドウ（開始時刻と幅）。
+    public struct Window: Equatable {
+        public var start: Date
+        public var length: TimeInterval
+
+        public init(start: Date, length: TimeInterval) {
+            self.start = start
+            self.length = length
+        }
+
+        /// ウィンドウの終了時刻（start + length）。
+        public var end: Date { start.addingTimeInterval(length) }
+        /// ウィンドウの中央時刻。
+        public var center: Date { start.addingTimeInterval(length / 2) }
+    }
+
+    /// 表示幅を [下限, 範囲全体] に収める。範囲自体が下限より短い場合は
+    /// 範囲全体しかあり得ないため範囲全体を返す。
+    public static func clampedLength(
+        _ length: TimeInterval, rangeLength: TimeInterval
+    ) -> TimeInterval {
+        guard rangeLength > 0 else { return 0 }
+        let lower = min(minimumVisibleLength, rangeLength)
+        return min(max(length, lower), rangeLength)
+    }
+
+    /// 開始時刻と幅の組を、範囲からはみ出さないウィンドウに収める。
+    public static func clampedWindow(
+        start: Date, length: TimeInterval,
+        rangeStart: Date, rangeLength: TimeInterval
+    ) -> Window {
+        let length = clampedLength(length, rangeLength: rangeLength)
+        let latestStart = rangeStart.addingTimeInterval(
+            max(rangeLength - length, 0))
+        let start = min(max(start, rangeStart), latestStart)
+        return Window(start: start, length: length)
+    }
+
+    /// 初期ウィンドウ。幅は `initialLength` をクランプし、位置は範囲の
+    /// 末尾側に寄せる。
+    public static func initialWindow(
+        rangeStart: Date, rangeLength: TimeInterval, initialLength: TimeInterval
+    ) -> Window {
+        let length = clampedLength(initialLength, rangeLength: rangeLength)
+        return clampedWindow(
+            start: rangeStart.addingTimeInterval(rangeLength - length),
+            length: length,
+            rangeStart: rangeStart, rangeLength: rangeLength)
+    }
+
+    /// ピンチ操作後のウィンドウ。
+    ///
+    /// - Parameters:
+    ///   - base: ジェスチャ開始時点のウィンドウ（倍率はこの幅に対してかかる）。
+    ///   - magnification: ピンチの倍率。1より大で拡大（表示幅が縮む）、
+    ///     1より小で縮小（表示幅が広がる）。MagnifyGesture の値そのまま。
+    ///   - anchor: 拡大・縮小の中心にする時刻。この時刻のウィンドウ内での
+    ///     相対位置（割合）が操作後も保たれる。ウィンドウ外の時刻は端に丸める。
+    public static func pinchedWindow(
+        rangeStart: Date, rangeLength: TimeInterval,
+        base: Window, magnification: Double, anchor: Date
+    ) -> Window {
+        guard magnification > 0, base.length > 0 else {
+            return clampedWindow(
+                start: base.start, length: base.length,
+                rangeStart: rangeStart, rangeLength: rangeLength)
+        }
+        let newLength = clampedLength(
+            base.length / magnification, rangeLength: rangeLength)
+        let fraction = min(
+            max(anchor.timeIntervalSince(base.start) / base.length, 0), 1)
+        let start = anchor.addingTimeInterval(-fraction * newLength)
+        return clampedWindow(
+            start: start, length: newLength,
+            rangeStart: rangeStart, rangeLength: rangeLength)
+    }
+}

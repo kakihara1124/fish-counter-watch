@@ -441,4 +441,47 @@ final class FishCounterWatchUITests: XCTestCase {
             "設定後に「未設定に戻す」が表示されません")
         takeScreenshot(app, name: "ios-24-place-set")
     }
+
+    /// 項目31追加要望（2026-12-14）: タイドグラフの拡大表示で、ピンチで
+    /// 時間軸を拡大・縮小できること。拡大前後のスクリーンショットを残し、
+    /// 表示幅が変わったことは目視確認で担保する（ピンチの成否そのものは
+    /// シミュレータのジェスチャ再現に依存するため、ここでは拡大表示が
+    /// 開けることと、ピンチ操作でアプリが落ちないことを固定する）。
+    func test14TideZoomPinchScreenshot() {
+        let app = launchSeeded()
+        openDetail(app, cellLabel: "東京湾")
+
+        // 潮汐グラフセクションまで送り、潮データの取得を待つ。
+        let tideHeader = app.staticTexts["潮汐グラフ"]
+        scrollUntilExists(app, tideHeader, maxSwipes: 12)
+        XCTAssertTrue(tideHeader.waitForExistence(timeout: 10), "潮汐グラフの見出しが見つかりません")
+        Thread.sleep(forTimeInterval: 3)
+
+        let expandButton = app.buttons["グラフを拡大"]
+        scrollUntilExists(app, expandButton, maxSwipes: 4)
+        guard expandButton.waitForExistence(timeout: 10) else {
+            // 潮データが取得できない環境では拡大ボタン自体が出ない。
+            // その場合は画面の成立だけ確認して終える（StoreScreenshotTests
+            // の潮汐グラフ撮影と同じ扱い）。
+            takeScreenshot(app, name: "ios-25-tide-zoom-unavailable")
+            return
+        }
+        expandButton.tap()
+        XCTAssertTrue(
+            app.buttons["閉じる"].waitForExistence(timeout: 10),
+            "タイドグラフの拡大表示が開けません")
+        takeScreenshot(app, name: "ios-25-tide-zoom")
+
+        // ピンチアウトで拡大 → ピンチインで縮小。対象はグラフ本体。
+        let chart = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "identifier == %@", "tideZoomChart"))
+            .firstMatch
+        let target = chart.exists ? chart : app.windows.firstMatch
+        target.pinch(withScale: 2.5, velocity: 1.0)
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-26-tide-zoom-pinched-out")
+        target.pinch(withScale: 0.4, velocity: 1.0)
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
+    }
 }
