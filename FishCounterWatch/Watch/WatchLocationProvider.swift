@@ -41,7 +41,6 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         // 対処はプロバイダ側では行えず、サスペンド等で取得窓が動かなかった
         // 場合の対策は呼び出し側の再試行
         // （WatchSessionModel.captureLocationIfNeeded）が担う。
-        manager.pausesLocationUpdatesAutomatically = false
     }
 
     /// 取得リクエストが進行中かどうか（再試行の多重起動防止に使う）。
