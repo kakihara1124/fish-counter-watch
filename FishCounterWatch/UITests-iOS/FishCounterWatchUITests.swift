@@ -120,11 +120,21 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(cancelButton.waitForExistence(timeout: 10),
                       "編集中に「キャンセル」が表示されません")
         takeScreenshot(app, name: "ios-25-place-editing")
+        // 入力を実際に変えてからキャンセルし、変更が破棄されて元の
+        // 名前に戻ることまで確かめる（レビュー中-1: 無変更キャンセルでは
+        // 破棄処理が無検証になるため）。
+        placeField.tap()
+        placeField.typeText("X")
         cancelButton.tap()
         XCTAssertTrue(app.buttons["変更する"].waitForExistence(timeout: 10),
                       "キャンセルしても設定済み表示に戻りません")
         XCTAssertFalse(placeField.exists,
                        "キャンセル後も場所名の入力欄が残っています")
+        let restoredName = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "東京湾")
+        ).firstMatch
+        XCTAssertTrue(restoredName.waitForExistence(timeout: 10),
+                      "キャンセル後に元の場所名（東京湾）に戻っていません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 
@@ -496,10 +506,9 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertTrue(placeField.waitForExistence(timeout: 10),
                       "場所名の入力欄が出ません")
         placeField.tap()
-        if let value = placeField.value as? String, !value.isEmpty {
-            placeField.typeText(
-                String(repeating: XCUIKeyboardKey.delete.rawValue, count: value.count))
-        }
+        // 全選択してから入力し、選択範囲ごと新しい名前へ置き換える
+        // （レビュー中-2: delete キーの連打回数を文字数に依存させない）。
+        placeField.tap(withNumberOfTaps: 3, numberOfTouches: 1)
         placeField.typeText(newName)
 
         let saveButton = app.buttons["保存"]

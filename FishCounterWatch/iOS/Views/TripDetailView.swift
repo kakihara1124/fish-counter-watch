@@ -347,6 +347,7 @@ struct TripDetailView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(PhonePalette.accent)
+                        .layoutPriority(1)
                         Button("未設定に戻す") {
                             model.assignPlace(tripID: trip.id, placeID: nil)
                             placeNameText = ""
@@ -354,6 +355,7 @@ struct TripDetailView: View {
                         .buttonStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(PhonePalette.textSub)
+                        .layoutPriority(1)
                     }
                     .phoneListRow()
                 }
@@ -376,7 +378,21 @@ struct TripDetailView: View {
                 }
                 .phoneListRow()
 
-                if trip.placeID != nil {
+                if editingPlace {
+                    // 編集中に同期等で placeID や名前解決が崩れ、入力行側へ
+                    // 落ちた場合でも「やっぱりやめる」導線を失わないための
+                    // 安全網（レビュー中-3）。通常の編集は上の1行レイアウトで
+                    // 完結し、ここには来ない。
+                    Button("キャンセル") {
+                        editingPlace = false
+                        if let updatedTrip = model.trip(id: trip.id) {
+                            placeNameText = model.placeName(for: updatedTrip) ?? ""
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+                } else if trip.placeID != nil {
                     // placeName が解決できない場合（場所名の読み込み前など）の
                     // フォールバック: 解除導線だけは常に出す。
                     Button("未設定に戻す") {
