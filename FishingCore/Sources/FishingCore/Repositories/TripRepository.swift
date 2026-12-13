@@ -235,6 +235,10 @@ public final class TripRepository {
     /// - Trip が論理削除済み（`tripDeleted`）
     /// - origin が .watch / .phone で Trip が進行中でない（`tripNotActive`）。
     ///   終了済み Trip への追加は事後修正（origin.manual）のみ許可する（§3.5 の前提）
+    /// `coordinate` は +1 の瞬間に付ける GPS 座標（任意・既定 nil）。
+    /// 呼び出し側が `HitCoordinateCapture` の判定を通った座標だけを渡す
+    /// 前提で、本メソッドは検証せずそのまま記録する。既存の呼び出し元
+    /// （手動記録など）は引数を省略すれば座標なしで従来どおり動く。
     @discardableResult
     public func addHit(
         tripID: UUID,
@@ -242,7 +246,8 @@ public final class TripRepository {
         caughtAt: Date = Date(),
         isKept: Bool = true,
         sizeCm: Double? = nil,
-        origin: HitOrigin = .watch
+        origin: HitOrigin = .watch,
+        coordinate: GeoCoordinate? = nil
     ) throws -> Hit {
         guard let trip = try fetchTrip(id: tripID) else {
             throw RepositoryError.tripNotFound(tripID)
@@ -261,7 +266,9 @@ public final class TripRepository {
             timeZoneID: trip.timeZoneID,
             isKept: isKept,
             sizeCm: sizeCm,
-            origin: origin
+            origin: origin,
+            latitude: coordinate?.latitude,
+            longitude: coordinate?.longitude
         )
         context.insert(hit)
         let speciesChanged = trip.currentSpeciesID != speciesID
@@ -924,11 +931,15 @@ public final class TripRepository {
     }
 
     /// 釣行へ場所を割り当てる（後付け）。`placeID` に nil を渡すと未設定に戻す。
+    /// 割り当て／解除のたびに `placeAssignedAt` も同じ時刻で進める
+    /// （項目30: placeID のフィールド単位の最終更新優先の基準時刻）。
     @discardableResult
     public func assignPlace(placeID: UUID?, toTrip tripID: UUID) throws -> Trip? {
         guard let trip = try fetchTrip(id: tripID), !trip.isLogicallyDeleted else { return nil }
+        let now = Date()
         trip.placeID = placeID
-        trip.updatedAt = Date()
+        trip.placeAssignedAt = now
+        trip.updatedAt = now
         try context.save()
         emit(.trip(TripDTO(trip)))
         return trip

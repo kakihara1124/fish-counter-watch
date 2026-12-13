@@ -26,6 +26,10 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public var latitude: Double?
     public var longitude: Double?
     public var placeID: UUID?
+    /// `placeID` の割り当て／解除時刻（項目30: placeID のフィールド単位
+    /// 最終更新優先用）。Optional のため、このキーを含まない旧形式 JSON も
+    /// 合成 Codable の decodeIfPresent でそのまま decode できる。
+    public var placeAssignedAt: Date?
     /// 開始時に選んだフィールド（釣り場の種類）。Optional のため、
     /// このキーを含まない旧形式 JSON も合成 Codable の decodeIfPresent で
     /// そのまま decode できる（テストで担保）。
@@ -53,7 +57,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
         memo: String,
         tideSnapshot: TideSnapshot?,
         currentSpeciesID: UUID? = nil,
-        fieldID: UUID? = nil
+        fieldID: UUID? = nil,
+        placeAssignedAt: Date? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -68,6 +73,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         self.latitude = latitude
         self.longitude = longitude
         self.placeID = placeID
+        self.placeAssignedAt = placeAssignedAt
         self.fieldID = fieldID
         self.keepLimit = keepLimit
         self.memo = memo
@@ -94,7 +100,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             memo: trip.memo,
             tideSnapshot: trip.tideSnapshot,
             currentSpeciesID: trip.currentSpeciesID,
-            fieldID: trip.fieldID
+            fieldID: trip.fieldID,
+            placeAssignedAt: trip.placeAssignedAt
         )
     }
 
@@ -129,6 +136,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         trip.latitude = latitude
         trip.longitude = longitude
         trip.placeID = placeID
+        trip.placeAssignedAt = placeAssignedAt
         trip.fieldID = fieldID
         trip.keepLimit = keepLimit
         trip.memo = memo
@@ -152,6 +160,13 @@ public struct HitDTO: Codable, Sendable, Equatable {
     public var isKept: Bool
     public var sizeCm: Double?
     public var origin: HitOrigin
+    /// +1 の瞬間に付いた GPS 座標（2026-12-14 追加）。デバイス間同期でのみ
+    /// 運ぶ（iPhone 側の履歴詳細の地図表示用）。Optional のため、このキーを
+    /// 含まない旧形式 JSON も合成 Codable の decodeIfPresent でそのまま
+    /// decode できる（TripDTO.placeAssignedAt と同じ流儀。テストで担保）。
+    /// JSON 全データ書き出し（DataExport）には含めない。
+    public var latitude: Double?
+    public var longitude: Double?
 
     public init(
         id: UUID,
@@ -165,7 +180,9 @@ public struct HitDTO: Codable, Sendable, Equatable {
         timeZoneID: String,
         isKept: Bool,
         sizeCm: Double?,
-        origin: HitOrigin
+        origin: HitOrigin,
+        latitude: Double? = nil,
+        longitude: Double? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -179,6 +196,8 @@ public struct HitDTO: Codable, Sendable, Equatable {
         self.isKept = isKept
         self.sizeCm = sizeCm
         self.origin = origin
+        self.latitude = latitude
+        self.longitude = longitude
     }
 
     public init(_ hit: Hit) {
@@ -194,7 +213,9 @@ public struct HitDTO: Codable, Sendable, Equatable {
             timeZoneID: hit.timeZoneID,
             isKept: hit.isKept,
             sizeCm: hit.sizeCm,
-            origin: hit.origin
+            origin: hit.origin,
+            latitude: hit.latitude,
+            longitude: hit.longitude
         )
     }
 
@@ -207,7 +228,9 @@ public struct HitDTO: Codable, Sendable, Equatable {
             timeZoneID: timeZoneID,
             isKept: isKept,
             sizeCm: sizeCm,
-            origin: origin
+            origin: origin,
+            latitude: latitude,
+            longitude: longitude
         )
         apply(to: hit)
         return hit
@@ -225,6 +248,8 @@ public struct HitDTO: Codable, Sendable, Equatable {
         hit.isKept = isKept
         hit.sizeCm = sizeCm
         hit.origin = origin
+        hit.latitude = latitude
+        hit.longitude = longitude
     }
 }
 

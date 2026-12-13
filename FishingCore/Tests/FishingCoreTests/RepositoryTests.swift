@@ -421,6 +421,29 @@ final class TripRepositoryTests: XCTestCase {
         XCTAssertNil(try repository.trip(id: trip.id)?.placeID)
     }
 
+    /// 項目30: 割り当て／解除のたびに placeAssignedAt が updatedAt と
+    /// 同じ時刻で進むこと（placeID のフィールド単位 LWW の基準時刻）。
+    func testAssignPlaceStampsPlaceAssignedAt() throws {
+        let trip = try repository.startTrip()
+        XCTAssertNil(try repository.trip(id: trip.id)?.placeAssignedAt)
+
+        let place = try repository.createPlace(name: "博多湾")
+        try repository.assignPlace(placeID: place.id, toTrip: trip.id)
+        let assigned = try repository.trip(id: trip.id)
+        XCTAssertNotNil(assigned?.placeAssignedAt)
+        XCTAssertEqual(assigned?.placeAssignedAt, assigned?.updatedAt)
+
+        try repository.assignPlace(placeID: nil, toTrip: trip.id)
+        let unset = try repository.trip(id: trip.id)
+        XCTAssertNil(unset?.placeID)
+        XCTAssertEqual(unset?.placeAssignedAt, unset?.updatedAt)
+        // 解除後もスタンプが存在し、割り当て時より後退しないこと
+        // （レビュー小-6: nil 混入で検証が空転しない形に固定）。
+        let assignedStamp = try XCTUnwrap(assigned?.placeAssignedAt)
+        let unsetStamp = try XCTUnwrap(unset?.placeAssignedAt)
+        XCTAssertGreaterThanOrEqual(unsetStamp, assignedStamp)
+    }
+
     // MARK: - 場所の find-or-create（項目28）
 
     func testFindOrCreatePlaceReusesExistingWithSameName() throws {

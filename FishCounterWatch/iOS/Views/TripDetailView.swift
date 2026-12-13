@@ -5,11 +5,14 @@ import FishingCore
 
 /// 釣行詳細。履歴の本体であり、事後修正の場所（要件の決定事項）。
 ///
-/// できること: ヒットの追加・削除、魚種の付け替え、サイズ入力（単位設定に従う）、
+/// できること: ヒットの削除、魚種の付け替え、サイズ入力（単位設定に従う）、
 /// キープ／リリース切替、場所の後付け（場所名の直接入力・未設定に戻す）、
 /// メモ編集、釣行の削除（ページ内2段階確認）。
 /// 釣行種別（kind）はフィールドの付け替えに追随する（項目27で種別
 /// セグメントを削除。フィールド側の kind が正）。
+/// なお詳細からの「ヒットの追加」は、項目29（追加できない不具合）を受けて
+/// 2026-12-14 のユーザー決定で機能自体を削除した。新規ヒットの追加導線は
+/// 持たない（手動記録フォームは釣行そのものの作成であり別機能として存続）。
 struct TripDetailView: View {
     @Environment(PhoneModel.self) private var model
     @Environment(\.dismiss) private var dismiss
@@ -21,10 +24,10 @@ struct TripDetailView: View {
     @State private var memoInitialized = false
     @State private var placeNameText = ""
     @State private var placeNameInitialized = false
-    @State private var showAddHit = false
-    @State private var addHitSpeciesID: UUID?
-    @State private var addHitDate = Date()
-    @State private var addHitKept = true
+    /// 場所が設定済みのときに、入力欄ではなく設定済み表示へ切り替える
+    /// ための編集フラグ（項目30: 設定できても見た目が変わらず
+    /// 「設定できない」と感じられたため、状態を明示する）。
+    @State private var editingPlace = false
     @State private var pendingDeleteHitID: UUID?
     @State private var sizeEditHitID: UUID?
     @State private var confirmDeleteTrip = false
@@ -47,6 +50,8 @@ struct TripDetailView: View {
     @State private var tideDays: [TideDay] = []
     @State private var tideStationName: String?
     @State private var tideLoadState: TideLoadState = .idle
+    /// タイドグラフの拡大表示（項目31: グラフをアップで見たい）。
+    @State private var showTideZoom = false
 
     private var trip: Trip? { model.trip(id: tripID) }
 
@@ -77,6 +82,31 @@ struct TripDetailView: View {
         }
         .sheet(item: $sharePayload) { payload in
             ActivityShareSheet(items: [payload.image])
+        }
+        .fullScreenCover(isPresented: $showTideZoom) {
+            if let trip, !tideDays.isEmpty,
+               let data = makeTideChartData(
+                   trip: trip, days: tideDays,
+                   rhythm: TripRhythmAnalytics.rhythm(
+                       trip: trip, hits: model.validHits(for: trip.id))) {
+                TideZoomView(
+                    data: data,
+                    stationName: tideStationName ?? tideDays[0].stationID
+                )
+            } else {
+                // 条件が外れた場合でも閉じられない空カバーにしない
+                // （レビュー中-3: フォールバックにも閉じる導線を置く）。
+                ZStack {
+                    PhonePalette.bg.ignoresSafeArea()
+                    VStack(spacing: 16) {
+                        Text("グラフを表示できません")
+                            .font(.system(size: 14))
+                            .foregroundStyle(PhonePalette.textSub)
+                        Button("閉じる") { showTideZoom = false }
+                            .foregroundStyle(PhonePalette.accent)
+                    }
+                }
+            }
         }
     }
 
@@ -266,43 +296,99 @@ struct TripDetailView: View {
         Section {
             // 項目28: 登録済み一覧から選ぶ仕組みは撤去し、場所名の直接入力に
             // 一本化した。同名の場所があれば find-or-create で再利用される。
-            HStack {
-                TextField("場所名（例: 東京湾・タイ船）", text: $placeNameText)
-                Button("設定") {
-                    model.createPlaceAndAssign(tripID: trip.id, name: placeNameText)
-                    // 設定後は入力欄を割り当てられた場所の正式名（トリム済み）に
-                    // 再同期し、前後空白付き入力が欄に残らないようにする（レビュー小-2）。
-                    if let updatedTrip = model.trip(id: trip.id),
-                       let assignedName = model.placeName(for: updatedTrip) {
-                        placeNameText = assignedName
-                    }
+            // 項目30: 設定済みのときは入力欄のままにせず、設定済みの場所名を
+            // 明示する表示へ切り替える。以前は設定しても入力欄の見た目が
+            // 変わらず（変化は「未設定に戻す」の出現だけ）、「設定できない」
+            // と感じられたため。変更は「変更する」から入力欄に戻す。
+            if trip.placeID != nil, !editingPlace,
+               let assignedName = model.placeName(for: trip) {
+                HStack {
+                    Text("場所名")
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.textSub)
+                    Spacer()
+                    Text(assignedName)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(PhonePalette.text)
                 }
-                .disabled(placeNameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                .foregroundStyle(PhonePalette.accent)
-            }
-            .phoneListRow()
-
-            if trip.placeID != nil {
-                Button("未設定に戻す") {
-                    model.assignPlace(tripID: trip.id, placeID: nil)
-                    placeNameText = ""
-                }
-                .foregroundStyle(PhonePalette.textSub)
                 .phoneListRow()
+
+                HStack {
+                    Button("変更する") {
+                        placeNameText = assignedName
+                        editingPlace = true
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(PhonePalette.accent)
+                    Spacer()
+                    Button("未設定に戻す") {
+                        model.assignPlace(tripID: trip.id, placeID: nil)
+                        placeNameText = ""
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(PhonePalette.textSub)
+                }
+                .phoneListRow()
+            } else {
+                HStack {
+                    TextField("場所名（例: 東京湾・タイ船）", text: $placeNameText)
+                    Button("設定") {
+                        model.createPlaceAndAssign(tripID: trip.id, name: placeNameText)
+                        // 設定後は入力欄を割り当てられた場所の正式名（トリム済み）に
+                        // 再同期し、前後空白付き入力が欄に残らないようにする（レビュー小-2）。
+                        if let updatedTrip = model.trip(id: trip.id),
+                           let assignedName = model.placeName(for: updatedTrip) {
+                            placeNameText = assignedName
+                            editingPlace = false
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .disabled(placeNameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                    .foregroundStyle(PhonePalette.accent)
+                }
+                .phoneListRow()
+
+                if editingPlace {
+                    Button("キャンセル") {
+                        editingPlace = false
+                        if let updatedTrip = model.trip(id: trip.id) {
+                            placeNameText = model.placeName(for: updatedTrip) ?? ""
+                        }
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+                } else if trip.placeID != nil {
+                    // placeName が解決できない場合（場所名の読み込み前など）の
+                    // フォールバック: 解除導線だけは常に出す。
+                    Button("未設定に戻す") {
+                        model.assignPlace(tripID: trip.id, placeID: nil)
+                        placeNameText = ""
+                    }
+                    .buttonStyle(.borderless)
+                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
+                }
             }
 
-            if let latitude = trip.latitude, let longitude = trip.longitude {
+            // 地図に出す座標: 開始地点（あれば）＋座標つきヒットのピン
+            // （タップごとのGPS記録。2026-12-14）。開始座標が無い釣行でも
+            // ヒット座標があれば地図を出す。
+            if let center = mapCenterCoordinate(for: trip) {
                 // 開始地点の地図（2026-12-11 実機フィードバック項目3）。
-                // Apple Map に開始地点のピンを出す。座標はこの端末内の
+                // Apple Map に開始地点とヒットのピンを出す。座標はこの端末内の
                 // 表示にのみ使い、共有画像・CSV には含めない（従来原則）。
                 // リストのスクロールと競合しないよう操作は無効化する。
-                let coordinate = CLLocationCoordinate2D(
-                    latitude: latitude, longitude: longitude)
                 Map(initialPosition: .region(MKCoordinateRegion(
-                    center: coordinate,
+                    center: center,
                     span: MKCoordinateSpan(latitudeDelta: 0.02, longitudeDelta: 0.02)
                 ))) {
-                    Marker("開始地点", coordinate: coordinate)
+                    if let startCoordinate = startCoordinate(for: trip) {
+                        Marker("開始地点", coordinate: startCoordinate)
+                    }
+                    ForEach(Array(hitCoordinates(for: trip).enumerated()), id: \.offset) { _, coordinate in
+                        Marker("ヒット", coordinate: coordinate)
+                    }
                 }
                 .mapControlVisibility(.hidden)
                 .allowsHitTesting(false)
@@ -312,7 +398,7 @@ struct TripDetailView: View {
                 .listRowBackground(PhonePalette.surface)
                 .listRowSeparator(.hidden)
 
-                Text("GPS記録あり（開始時の座標は端末内のみに保存されています）")
+                Text("GPS記録あり（座標は端末内のみに保存されています）")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
@@ -323,7 +409,7 @@ struct TripDetailView: View {
                     .font(.system(size: 14, weight: .semibold))
                     .foregroundStyle(PhonePalette.text)
                     .phoneListRow()
-                Text("この釣行では開始時に位置情報を取得できなかったため、地図は表示されません。Watch の位置情報の許可設定や、そのときの受信状況によって記録できないことがあります。")
+                Text("この釣行では開始時に位置情報を取得できなかったため、地図は表示されません。Watch の位置情報の許可設定や、そのときの受信状況によって記録できないことがあります。位置情報が「正確な位置情報」になっていない場合も記録できません（Watch の設定アプリで確認できます）。")
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
@@ -333,6 +419,28 @@ struct TripDetailView: View {
         }
     }
 
+    /// 地図の開始地点座標（釣行開始時の GPS。無ければ nil）。
+    private func startCoordinate(for trip: Trip) -> CLLocationCoordinate2D? {
+        guard let latitude = trip.latitude, let longitude = trip.longitude
+        else { return nil }
+        return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+    }
+
+    /// 地図に出すヒットの座標（座標を持つヒットだけ。タップごとのGPS記録）。
+    private func hitCoordinates(for trip: Trip) -> [CLLocationCoordinate2D] {
+        model.validHits(for: trip.id).compactMap { hit in
+            guard let latitude = hit.latitude, let longitude = hit.longitude
+            else { return nil }
+            return CLLocationCoordinate2D(latitude: latitude, longitude: longitude)
+        }
+    }
+
+    /// 地図の中心: 開始地点を優先し、無ければ最初のヒット座標。
+    /// どちらも無ければ nil（地図自体を出さない）。
+    private func mapCenterCoordinate(for trip: Trip) -> CLLocationCoordinate2D? {
+        startCoordinate(for: trip) ?? hitCoordinates(for: trip).first
+    }
+
     // MARK: - ヒット記録
 
     private func hitsSection(_ trip: Trip) -> some View {
@@ -340,22 +448,6 @@ struct TripDetailView: View {
         return Section {
             ForEach(hits, id: \.id) { hit in
                 hitRow(trip: trip, hit: hit)
-            }
-
-            Button {
-                prepareAddHit(trip)
-                showAddHit = true
-            } label: {
-                HStack {
-                    Image(systemName: "plus.circle")
-                    Text("ヒットを追加")
-                }
-                .foregroundStyle(PhonePalette.accent)
-            }
-            .phoneListRow()
-
-            if showAddHit {
-                addHitForm(trip)
             }
         } header: {
             Text("ヒット記録（\(hits.count) 件）").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
@@ -458,47 +550,6 @@ struct TripDetailView: View {
         .phoneListRow()
     }
 
-    @ViewBuilder
-    private func addHitForm(_ trip: Trip) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Picker("魚種", selection: $addHitSpeciesID) {
-                Text("選択してください").tag(UUID?.none)
-                ForEach(model.orderedCandidates(mode: .frequency), id: \.id) { species in
-                    Text(species.name).tag(UUID?.some(species.id))
-                }
-            }
-            DatePicker("時刻", selection: $addHitDate, displayedComponents: [.date, .hourAndMinute])
-            Toggle("キープ", isOn: $addHitKept)
-                .tint(PhonePalette.action)
-            HStack {
-                Button("追加する") {
-                    guard let speciesID = addHitSpeciesID else { return }
-                    model.addManualHit(
-                        tripID: trip.id, speciesID: speciesID,
-                        caughtAt: addHitDate, isKept: addHitKept
-                    )
-                    showAddHit = false
-                }
-                .disabled(addHitSpeciesID == nil)
-                .foregroundStyle(PhonePalette.accent)
-                Spacer()
-                Button("閉じる") { showAddHit = false }
-                    .foregroundStyle(PhonePalette.textSub)
-            }
-        }
-        .phoneListRow()
-    }
-
-    private func prepareAddHit(_ trip: Trip) {
-        if addHitSpeciesID == nil {
-            addHitSpeciesID = model.currentSpeciesByTrip[trip.id]
-                ?? trip.currentSpeciesID
-                ?? model.orderedCandidates(mode: .frequency).first?.id
-        }
-        addHitDate = trip.endedAt ?? Date()
-        addHitKept = true
-    }
-
     // MARK: - 釣行カルテ（潮汐グラフ。2026-12-11 項目2でフェーズB-2から前倒し）
 
     private func tideSection(
@@ -547,10 +598,12 @@ struct TripDetailView: View {
     /// 合わせて読み込む）。日跨ぎでない釣行は開始日の24時間だけになる。
     /// ヒットは全期間分をプロットする。補間はヒットが属する日の毎時潮位を
     /// 使い、23時台は翌日データがあれば翌日0時の潮位へ向けて補間する。
-    private func tideCarte(
-        _ trip: Trip, day: TideDay, days: [TideDay],
+    /// グラフ描画用のデータ組み立て（インライン表示と拡大表示で共用）。
+    private func makeTideChartData(
+        trip: Trip, days: [TideDay],
         rhythm: TripRhythmAnalytics.TripRhythm
-    ) -> some View {
+    ) -> TideChartData? {
+        guard let day = days.first else { return nil }
         let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
         let rangeEnd = dayStart.addingTimeInterval(Double(days.count) * 24 * 3600)
         // 日ごとの開始時刻と毎時潮位点列（補間の所属日判定にも使う）。
@@ -585,87 +638,37 @@ struct TripDetailView: View {
                 at: hit.caughtAt, hourlyLevelsCm: slice.day.hourlyLevelsCm,
                 dayStart: slice.start, nextDayFirstLevelCm: nextDayFirstLevel)
         }
+        return TideChartData(
+            dayStart: dayStart,
+            rangeEnd: rangeEnd,
+            hourly: hourly,
+            events: allEvents,
+            hitPoints: hits.map {
+                TideChartData.HitPoint(id: $0.id, time: $0.caughtAt, level: hitLevel($0))
+            },
+            rushes: rhythm.rushes
+        )
+    }
+
+    private func tideCarte(
+        _ trip: Trip, day: TideDay, days: [TideDay],
+        rhythm: TripRhythmAnalytics.TripRhythm
+    ) -> some View {
+        let data = makeTideChartData(trip: trip, days: days, rhythm: rhythm)
+        let dayStart = Self.dayStart(year: day.year, month: day.month, day: day.day)
+        let allEvents = days.flatMap(\.events).sorted { $0.time < $1.time }
         // ラッシュ区間はグラフの背景に帯で重ねる（カルテの磨き込み。
         // リズム集計は detailList で1回だけ計算したものを渡してもらう）。
         return Group {
-            Chart {
-                ForEach(Array(rhythm.rushes.enumerated()), id: \.offset) { _, rush in
-                    RectangleMark(
-                        xStart: .value("ラッシュ開始", rush.startedAt),
-                        xEnd: .value("ラッシュ終了", rush.endedAt)
-                    )
-                    .foregroundStyle(PhonePalette.action.opacity(0.13))
-                }
-                ForEach(hourly, id: \.time) { point in
-                    AreaMark(
-                        x: .value("時刻", point.time),
-                        y: .value("潮位", point.level)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(PhonePalette.tide.opacity(0.18))
-                }
-                ForEach(hourly, id: \.time) { point in
-                    LineMark(
-                        x: .value("時刻", point.time),
-                        y: .value("潮位", point.level)
-                    )
-                    .interpolationMethod(.monotone)
-                    .foregroundStyle(PhonePalette.tide)
-                    .lineStyle(StrokeStyle(lineWidth: 2.5))
-                }
-                ForEach(allEvents, id: \.time) { event in
-                    RuleMark(x: .value("満干潮", event.time))
-                        .foregroundStyle(PhonePalette.textSub.opacity(0.55))
-                        .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                        .annotation(position: .top, alignment: .center) {
-                            Text(event.kind == .high ? "満潮" : "干潮")
-                                .font(.system(size: 9))
-                                .foregroundStyle(PhonePalette.textSub)
-                        }
-                }
-                // ヒットは縁取りのある二重丸（外側=地色の大きい丸、内側=warn 色）。
-                ForEach(hits, id: \.id) { hit in
-                    PointMark(
-                        x: .value("ヒット", hit.caughtAt),
-                        y: .value("潮位", hitLevel(hit))
-                    )
-                    .foregroundStyle(PhonePalette.surface)
-                    .symbolSize(130)
-                }
-                ForEach(hits, id: \.id) { hit in
-                    PointMark(
-                        x: .value("ヒット", hit.caughtAt),
-                        y: .value("潮位", hitLevel(hit))
-                    )
-                    .foregroundStyle(PhonePalette.warn)
-                    .symbolSize(55)
-                }
+            if let data {
+                TideChartView(data: data, scrollable: false)
+                    .frame(height: 190)
+                    .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
+                    .listRowBackground(PhonePalette.surface)
+                    .listRowSeparator(.hidden)
+                    // 項目31: グラフをタップすると拡大表示（フルスクリーン）。
+                    .onTapGesture { showTideZoom = true }
             }
-            .chartXScale(domain: dayStart...rangeEnd)
-            .chartXAxis {
-                AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
-                    AxisGridLine()
-                    AxisTick()
-                    AxisValueLabel(format: .dateTime.hour())
-                }
-            }
-            .chartYAxis {
-                AxisMarks(position: .leading) { value in
-                    AxisGridLine()
-                        .foregroundStyle(PhonePalette.border.opacity(0.5))
-                    AxisValueLabel {
-                        if let level = value.as(Int.self) {
-                            Text("\(level) cm")
-                                .font(.system(size: 10))
-                                .foregroundStyle(PhonePalette.textSub)
-                        }
-                    }
-                }
-            }
-            .frame(height: 190)
-            .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 4, trailing: 16))
-            .listRowBackground(PhonePalette.surface)
-            .listRowSeparator(.hidden)
 
             ForEach(allEvents, id: \.time) { event in
                 HStack {
@@ -696,12 +699,29 @@ struct TripDetailView: View {
                     .foregroundStyle(PhonePalette.textSub)
                     .phoneListRow()
             }
-            Text(rhythm.rushes.isEmpty
-                ? "● ヒット時刻"
-                : "● ヒット時刻　■ ラッシュ区間")
-                .font(.system(size: 11))
-                .foregroundStyle(PhonePalette.textSub)
-                .phoneListRow()
+            HStack(spacing: 6) {
+                Text(rhythm.rushes.isEmpty
+                    ? "● ヒット時刻"
+                    : "● ヒット時刻　■ ラッシュ区間")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PhonePalette.textSub)
+                Spacer()
+                // 拡大の起動はグラフのタップでもできるが、VoiceOver でも
+                // 開けるよう明示ボタンも置く（レビュー中-3）。
+                Button {
+                    showTideZoom = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10))
+                        Text("グラフを拡大")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(PhonePalette.accent)
+                }
+                .buttonStyle(.borderless)
+            }
+            .phoneListRow()
             Text("\(tideStationName ?? day.stationID) の潮位表（気象庁のデータを使用）")
                 .font(.system(size: 11))
                 .foregroundStyle(PhonePalette.textSub)
@@ -988,6 +1008,217 @@ struct TripDetailView: View {
             placeNameText = model.placeName(for: trip) ?? ""
             placeNameInitialized = true
         }
+    }
+}
+
+/// タイドグラフの描画データ（インライン表示と拡大表示で共用）。
+struct TideChartData {
+    struct HitPoint: Identifiable {
+        let id: UUID
+        let time: Date
+        let level: Double
+    }
+
+    let dayStart: Date
+    let rangeEnd: Date
+    let hourly: [(time: Date, level: Int)]
+    let events: [TideEvent]
+    let hitPoints: [HitPoint]
+    let rushes: [TripRhythmAnalytics.RushInterval]
+
+    var rangeLength: TimeInterval { rangeEnd.timeIntervalSince(dayStart) }
+
+    /// 拡大表示での初期表示幅。24時間の釣行なら12時間分（約2倍）、
+    /// 日跨ぎなら24時間分を表示し、残りは横スクロールで見る。
+    var initialVisibleLength: TimeInterval {
+        rangeLength > 24 * 3600 ? 24 * 3600 : 12 * 3600
+    }
+}
+
+/// タイドグラフ本体（Swift Charts）。詳細のインライン表示と拡大表示で
+/// 同じ描画を使う。配色は夜の海パレット（PhonePalette）に従う。
+struct TideChartView: View {
+    let data: TideChartData
+    let scrollable: Bool
+
+    var body: some View {
+        if scrollable {
+            chart
+                .chartScrollableAxes(.horizontal)
+                .chartXVisibleDomain(length: data.initialVisibleLength)
+        } else {
+            chart
+        }
+    }
+
+    private var chart: some View {
+        Chart {
+            ForEach(Array(data.rushes.enumerated()), id: \.offset) { _, rush in
+                RectangleMark(
+                    xStart: .value("ラッシュ開始", rush.startedAt),
+                    xEnd: .value("ラッシュ終了", rush.endedAt)
+                )
+                .foregroundStyle(PhonePalette.action.opacity(0.13))
+            }
+            ForEach(data.hourly, id: \.time) { point in
+                AreaMark(
+                    x: .value("時刻", point.time),
+                    y: .value("潮位", point.level)
+                )
+                .interpolationMethod(.monotone)
+                .foregroundStyle(PhonePalette.tide.opacity(0.18))
+            }
+            ForEach(data.hourly, id: \.time) { point in
+                LineMark(
+                    x: .value("時刻", point.time),
+                    y: .value("潮位", point.level)
+                )
+                .interpolationMethod(.monotone)
+                .foregroundStyle(PhonePalette.tide)
+                .lineStyle(StrokeStyle(lineWidth: 2.5))
+            }
+            ForEach(data.events, id: \.time) { event in
+                RuleMark(x: .value("満干潮", event.time))
+                    .foregroundStyle(PhonePalette.textSub.opacity(0.55))
+                    .lineStyle(StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                    // 項目31: 満潮/干潮ラベルが見切れないよう、注釈を
+                    // グラフ領域内に収める（overflowResolution）うえで、
+                    // プロット領域の上部にも余白を確保する（chartPlotStyle）。
+                    .annotation(
+                        position: .top, alignment: .center, spacing: 2,
+                        overflowResolution: .init(
+                            x: .fit(to: .chart), y: .fit(to: .chart))
+                    ) {
+                        Text(event.kind == .high ? "満潮" : "干潮")
+                            .font(.system(size: 9))
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
+            }
+            // ヒットは縁取りのある二重丸（外側=地色の大きい丸、内側=warn 色）。
+            ForEach(data.hitPoints, id: \.id) { point in
+                PointMark(
+                    x: .value("ヒット", point.time),
+                    y: .value("潮位", point.level)
+                )
+                .foregroundStyle(PhonePalette.surface)
+                .symbolSize(130)
+            }
+            ForEach(data.hitPoints, id: \.id) { point in
+                PointMark(
+                    x: .value("ヒット", point.time),
+                    y: .value("潮位", point.level)
+                )
+                .foregroundStyle(PhonePalette.warn)
+                .symbolSize(55)
+            }
+        }
+        .chartXScale(domain: data.dayStart...data.rangeEnd)
+        .chartXAxis {
+            AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+                AxisGridLine()
+                AxisTick()
+                AxisValueLabel(format: .dateTime.hour())
+            }
+        }
+        .chartYAxis {
+            AxisMarks(position: .leading) { value in
+                AxisGridLine()
+                    .foregroundStyle(PhonePalette.border.opacity(0.5))
+                AxisValueLabel {
+                    if let level = value.as(Int.self) {
+                        Text("\(level) cm")
+                            .font(.system(size: 10))
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
+                }
+            }
+        }
+        .chartPlotStyle { plotArea in
+            plotArea.padding(.top, 10)
+        }
+    }
+}
+
+/// タイドグラフの拡大表示（項目31）。フルスクリーンで大きく表示し、
+/// 横スクロールで期間をたどれる。背景・配色は夜の海パレットのまま。
+struct TideZoomView: View {
+    @Environment(\.dismiss) private var dismiss
+
+    let data: TideChartData
+    let stationName: String
+
+    var body: some View {
+        ZStack {
+            PhonePalette.bg.ignoresSafeArea()
+            VStack(spacing: 12) {
+                HStack {
+                    Text("\(stationName) の潮位")
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(PhonePalette.text)
+                    Spacer()
+                    Button("閉じる") { dismiss() }
+                        .foregroundStyle(PhonePalette.accent)
+                }
+
+                TideChartView(data: data, scrollable: true)
+                    .frame(height: 400)
+                    .padding(12)
+                    .background(
+                        PhonePalette.surface,
+                        in: RoundedRectangle(cornerRadius: 10))
+
+                ScrollView {
+                    VStack(spacing: 8) {
+                        ForEach(data.events, id: \.time) { event in
+                            HStack {
+                                Text(event.kind == .high ? "満潮" : "干潮")
+                                    .font(.system(size: 13, weight: .semibold))
+                                    .foregroundStyle(PhonePalette.text)
+                                if let offsetLabel = Self.dayOffsetLabel(
+                                    for: event.time, dayStart: data.dayStart) {
+                                    Text(offsetLabel)
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(PhonePalette.textSub)
+                                }
+                                Spacer()
+                                Text(Self.timeText(event.time))
+                                    .font(.system(size: 13))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PhonePalette.text)
+                                Text("\(event.levelCm) cm")
+                                    .font(.system(size: 13))
+                                    .monospacedDigit()
+                                    .foregroundStyle(PhonePalette.textSub)
+                            }
+                        }
+                    }
+                }
+
+                Text("左右にスクロールして見られます（気象庁のデータを使用）")
+                    .font(.system(size: 11))
+                    .foregroundStyle(PhonePalette.textSub)
+            }
+            .padding(16)
+        }
+    }
+
+    private static func dayOffsetLabel(for date: Date, dayStart: Date) -> String? {
+        let offset = Int(date.timeIntervalSince(dayStart) / (24 * 3600))
+        switch offset {
+        case ...0:
+            return nil
+        case 1:
+            return "翌日"
+        default:
+            return "\(offset)日後"
+        }
+    }
+
+    private static func timeText(_ date: Date) -> String {
+        let formatter = DateFormatter()
+        formatter.timeZone = .asiaTokyo
+        formatter.dateFormat = "H:mm"
+        return formatter.string(from: date)
     }
 }
 

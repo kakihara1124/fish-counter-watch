@@ -29,16 +29,45 @@ struct W2CounterView: View {
                 .ignoresSafeArea()
 
             VStack(spacing: 0) {
-                // 魚種名＋上限の状態
-                HStack(alignment: .firstTextBaseline) {
+                // 魚種名＋上限の状態＋夜間切替（項目32: 釣行中も切替可能に）。
+                // 切替ボタンはレイアウト内のヘッダー行の右端に置く。
+                // オーバーレイ配置は項目16/20の重なりバグの教訓から使わない。
+                // +1 ボタン（下の全面ボタン）とは別要素なのでタップ領域は
+                // 競合しない。挙動は W1 と同じ3状態サイクル。
+                HStack(alignment: .firstTextBaseline, spacing: 6) {
                     Text(session.name(for: session.currentSpeciesID))
                         .font(.system(size: 15, weight: .heavy))
                         .foregroundStyle(palette.accent)
-                    Spacer()
+                        .lineLimit(1)
+                    Spacer(minLength: 2)
                     if let limitLabel {
                         Text(limitLabel)
                             .font(.system(size: 11))
                             .foregroundStyle(palette.textSub)
+                            // 長い魚種名と併記されても折り返してヘッダーが
+                            // 伸びないようにする（レビュー中-4）。
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
+                    }
+                    // W1 と同じゲート: 夜間モードが使えないプランでは出さない。
+                    if session.canUseNightMode {
+                        Button {
+                            session.cycleNightMode()
+                        } label: {
+                            Image(systemName: session.isNight ? "moon.fill" : "sun.max.fill")
+                                .font(.system(size: 13, weight: .bold))
+                                .foregroundStyle(
+                                    session.isNight ? palette.accent : palette.actionBright)
+                                .frame(width: 34, height: 28)
+                                .contentShape(Rectangle())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(
+                            session.hasNightOverride
+                                ? (session.isNight ? "夜間モードで固定中。タップで切替" : "通常モードで固定中。タップで切替")
+                                : (session.isNight ? "夜間モード（設定どおり）。タップで切替" : "通常モード（設定どおり）。タップで切替")
+                        )
+                        .accessibilityIdentifier("counter-night-mode-toggle")
                     }
                 }
                 .padding(.horizontal, 16)

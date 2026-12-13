@@ -85,21 +85,32 @@ final class FishCounterWatchUITests: XCTestCase {
                 .waitForExistence(timeout: 10),
             "釣行詳細にフィールド行がありません")
         // 項目28: 場所は登録済み一覧から選ぶ仕組みを撤去し、場所名の
-        // 直接入力に一本化した。「一覧から選ぶ」は無く、場所名の入力欄があること。
+        // 直接入力に一本化した。「一覧から選ぶ」は無いこと。
         XCTAssertFalse(app.buttons["一覧から選ぶ"].exists,
                        "釣行詳細に「一覧から選ぶ」が残っています")
         XCTAssertFalse(app.buttons["新規入力"].exists,
                        "釣行詳細に「新規入力」が残っています")
+        // 項目30: この釣行（東京湾）は場所が設定済みのため、入力欄ではなく
+        // 設定済みの場所名が明示され、「変更する」から入力欄に戻れること。
         // 場所セクションは画面下寄りにあるため、少しスクロールしてから探す。
+        let assignedName = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "東京湾")
+        ).firstMatch
+        for _ in 0..<3 where !assignedName.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(assignedName.waitForExistence(timeout: 10),
+                      "設定済みの場所名が表示されていません")
+        let changeButton = app.buttons["変更する"]
+        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
+                      "場所の「変更する」ボタンがありません")
+        changeButton.tap()
         let placeField = app.textFields.matching(
             NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
                         "東京湾", "場所名")
         ).firstMatch
-        for _ in 0..<3 where !placeField.exists {
-            app.swipeUp()
-        }
         XCTAssertTrue(placeField.waitForExistence(timeout: 10),
-                      "釣行詳細に場所名の入力欄がありません")
+                      "変更するを押しても場所名の入力欄が出ません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 
@@ -348,5 +359,86 @@ final class FishCounterWatchUITests: XCTestCase {
         }
         XCTAssertTrue(shareRow.waitForExistence(timeout: 10), "JSONを共有の行が表示されませんでした")
         takeScreenshot(app, name: "ios-21-json-share-row")
+    }
+
+    /// 詳細を開く共通手順（履歴タブ→行タップ→詳細）。
+    private func openDetail(_ app: XCUIApplication, cellLabel: String) {
+        app.buttons["履歴"].tap()
+        XCTAssertTrue(app.navigationBars["履歴"].waitForExistence(timeout: 15))
+        let cell = app.cells.containing(
+            NSPredicate(format: "label CONTAINS %@", cellLabel)
+        ).firstMatch
+        if cell.waitForExistence(timeout: 10) {
+            cell.tap()
+        } else {
+            let button = app.buttons.containing(
+                NSPredicate(format: "label CONTAINS %@", cellLabel)
+            ).firstMatch
+            XCTAssertTrue(button.waitForExistence(timeout: 10), "\(cellLabel) の釣行行が見つかりません")
+            button.tap()
+        }
+        XCTAssertTrue(app.navigationBars["釣行詳細"].waitForExistence(timeout: 15))
+    }
+
+    private func scrollUntilExists(_ app: XCUIApplication, _ element: XCUIElement, maxSwipes: Int = 10) {
+        for _ in 0..<maxSwipes where !element.exists {
+            app.swipeUp()
+        }
+    }
+
+    /// 項目29 の方針変更（2026-12-14、ユーザー決定）: 釣行詳細の
+    /// 「ヒットを追加」機能は、直して残すのではなく機能自体を削除した。
+    /// 詳細にヒット追加の導線が存在しないことと、既存ヒットの事後編集
+    /// （この画面の本筋）が残っていることを固定する回帰テスト。
+    func test12NoAddHitEntryInDetail() {
+        let app = launchSeeded()
+        openDetail(app, cellLabel: "東京湾")
+
+        // ヒット記録セクション自体は存在する（既存ヒットの表示・編集は残る）。
+        let header = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "ヒット記録")
+        ).firstMatch
+        scrollUntilExists(app, header)
+        XCTAssertTrue(header.waitForExistence(timeout: 10), "ヒット記録セクションが見つかりません")
+
+        // 画面をひと通りスクロールしても「ヒットを追加」導線が出てこないこと。
+        let addButton = app.buttons["ヒットを追加"]
+        for _ in 0..<6 where !addButton.exists {
+            app.swipeUp()
+        }
+        XCTAssertFalse(addButton.exists, "「ヒットを追加」ボタンが残っています（項目29で削除決定）")
+        XCTAssertFalse(app.buttons["追加する"].exists, "ヒット追加フォームのボタンが残っています")
+        takeScreenshot(app, name: "ios-22-detail-no-add-hit")
+    }
+
+    /// 項目30 の再現・回帰テスト: 釣行詳細の場所セクションで、場所名を
+    /// 入力して「設定」を押すと場所が設定され、設定済みの状態が
+    /// 画面ではっきり分かること。
+    func test13SetPlaceNameInDetail() {
+        let app = launchSeeded()
+        // 場所未設定の釣行（14日前・メバルを含む行）を開く。
+        openDetail(app, cellLabel: "メバル")
+
+        let placeField = app.textFields.matching(
+            NSPredicate(format: "placeholderValue CONTAINS %@", "場所名")
+        ).firstMatch
+        scrollUntilExists(app, placeField)
+        XCTAssertTrue(placeField.waitForExistence(timeout: 10), "場所名の入力欄が見つかりません")
+        placeField.tap()
+        placeField.typeText("Jaws")
+
+        let setButton = app.buttons["設定"]
+        XCTAssertTrue(setButton.waitForExistence(timeout: 10), "設定ボタンが見つかりません")
+        setButton.tap()
+
+        // 設定済みの状態が明示されること（設定済み表示＋未設定に戻す導線）。
+        let setState = app.staticTexts.matching(
+            NSPredicate(format: "label CONTAINS %@", "Jaws")
+        ).firstMatch
+        XCTAssertTrue(setState.waitForExistence(timeout: 10), "設定した場所名が画面に表示されません")
+        XCTAssertTrue(
+            app.buttons["未設定に戻す"].waitForExistence(timeout: 10),
+            "設定後に「未設定に戻す」が表示されません")
+        takeScreenshot(app, name: "ios-24-place-set")
     }
 }

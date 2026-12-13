@@ -118,12 +118,53 @@ public enum RecordMerger {
         }
         switch decision(incoming: dto.updatedAt, existing: existing.updatedAt) {
         case .update:
-            dto.apply(to: existing)
+            applyTripPreservingPlace(dto, to: existing)
             return .updated
         case .duplicate:
             return .ignoredDuplicate
         case .stale:
             return .ignoredStale
+        }
+    }
+
+    /// Trip スナップショットの適用。ただし `placeID` だけはフィールド単位の
+    /// 最終更新優先にする（実機フィードバック項目30）。
+    ///
+    /// 場所の割り当ては iPhone 詳細だけの操作で、Watch は場所を知らないまま
+    /// 釣行スナップショット（魚種切替・終了など、placeID=nil・placeAssignedAt
+    /// は受信済みの古い値）を送る。レコード全体の LWW でそのまま適用すると、
+    /// iPhone で付けた場所が Watch 側の無関係な更新で消えてしまう。
+    /// そのため、受信側の `placeAssignedAt` の方が新しい場合は placeID と
+    /// placeAssignedAt を受信側の値に保つ。明示的な解除（未設定に戻す）も
+    /// assignPlace が placeAssignedAt を進めて送るため、正しく伝播する。
+    ///
+    /// 旧ビルド同士の移行期（双方 placeAssignedAt=nil）への保護: 受信側に
+    /// 場所があり、届いたスナップショットに場所が無い場合は、割り当て
+    /// 解除と区別がつかないため受信側を保つ（Watch は場所を表示しない
+    /// ため実害は小さく、次に時刻つきの割り当て／解除が届けば収束する）。
+    ///
+    /// 適用範囲の明記（レビュー中-2）: このフィールド単位LWWは、レコード
+    /// 全体の decision が `.update` のときにだけ発動する補助ガードであり、
+    /// stale / duplicate と判定されたスナップショットは場所ごと丸ごと
+    /// 破棄される。現行の `assignPlace` は placeAssignedAt と updatedAt を
+    /// 同時刻で進めるため通常経路では問題にならない。また削除世代の
+    /// 強制適用経路（論理削除スナップショット）は場所保持を経由しない
+    /// （削除済み釣行に場所の意味はないため意図的）。
+    private static func applyTripPreservingPlace(_ dto: TripDTO, to existing: Trip) {
+        let existingPlaceID = existing.placeID
+        let existingPlaceAssignedAt = existing.placeAssignedAt
+        dto.apply(to: existing)
+        let incomingStamp = dto.placeAssignedAt
+        let existingStamp = existingPlaceAssignedAt
+        let preserve: Bool
+        if incomingStamp == nil && existingStamp == nil {
+            preserve = dto.placeID == nil && existingPlaceID != nil
+        } else {
+            preserve = (incomingStamp ?? .distantPast) < (existingStamp ?? .distantPast)
+        }
+        if preserve {
+            existing.placeID = existingPlaceID
+            existing.placeAssignedAt = existingPlaceAssignedAt
         }
     }
 

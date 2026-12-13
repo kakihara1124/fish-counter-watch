@@ -343,14 +343,6 @@ final class PhoneModel {
         reload()
     }
 
-    func addManualHit(tripID: UUID, speciesID: UUID, caughtAt: Date, isKept: Bool) {
-        _ = try? repository.addHit(
-            tripID: tripID, speciesID: speciesID, caughtAt: caughtAt,
-            isKept: isKept, origin: .manual
-        )
-        reload()
-    }
-
     func deleteHit(_ hitID: UUID) {
         _ = try? repository.deleteHit(hitID: hitID)
         reload()

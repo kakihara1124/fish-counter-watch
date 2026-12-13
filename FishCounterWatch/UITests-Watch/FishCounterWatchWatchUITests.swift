@@ -468,4 +468,41 @@ final class FishCounterWatchWatchUITests: XCTestCase {
             "本命がアジになっていません: \(favoriteButton.label)"
         )
     }
+
+    /// 項目32: W2（カウント画面）でも夜間モードを切り替えられること。
+    /// - 切替ボタンが W2 のヘッダー行（レイアウト内）にあり、+1 ボタンと
+    ///   重ならないこと（項目16/20のオーバーレイ重なりバグの回帰防止）
+    /// - タップで W1 と同じ3状態サイクルが進み、カウントは増えないこと
+    /// - サイクルを最後まで回して「設定どおり」に戻す（後続テストへの影響防止）
+    func test12W2NightToggle() {
+        let app = launch(mode: "watchActive")
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).waitForExistence(timeout: 20),
+            "W2（合計8匹）が表示されませんでした"
+        )
+        let toggle = app.buttons["counter-night-mode-toggle"]
+        XCTAssertTrue(toggle.waitForExistence(timeout: 10), "W2 に夜間切替ボタンがありません")
+        XCTAssertTrue(toggle.isHittable, "W2 の夜間切替ボタンがタップ可能ではありません")
+        XCTAssertFalse(
+            toggle.frame.intersects(plusOneButton(app, total: 8).frame),
+            "W2 の夜間切替ボタンが +1 ボタンと重なっています"
+        )
+        takeScreenshot(app, name: "watch-15-w2-night-toggle")
+        toggle.tap()
+        XCTAssertTrue(
+            app.buttons["counter-night-mode-toggle"].label.contains("固定中"),
+            "W2 の夜間切替ボタンをタップしても状態が変わりませんでした"
+        )
+        // 切替タップが +1 に化けていないこと（合計は8匹のまま）。
+        XCTAssertTrue(
+            plusOneButton(app, total: 8).exists,
+            "夜間切替のタップでカウントが変わってしまいました"
+        )
+        toggle.tap()
+        toggle.tap()
+        XCTAssertTrue(
+            app.buttons["counter-night-mode-toggle"].label.contains("設定どおり"),
+            "W2 の夜間切替を「設定どおり」に戻せませんでした"
+        )
+    }
 }

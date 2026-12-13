@@ -54,3 +54,57 @@ public enum CoordinateCapture {
         ) ? coordinate : nil
     }
 }
+
+/// 位置取得側が保持する「最新の fix」のスナップショット（値型）。
+///
+/// 釣行中は位置更新を回し続け、+1 の瞬間にこのスナップショットを
+/// 同期的に読んでヒットへ付ける（+1 を GPS 待ちで遅くしないための設計。
+/// 2026-12-14 ユーザー決定）。取得側（WatchLocationProvider）は
+/// `CoordinateCapture` で妥当性を通った fix だけをここへ載せる前提だが、
+/// 付与の可否は `HitCoordinateCapture` が改めて判定する（多層防御）。
+public struct LocationFix: Equatable, Sendable {
+    public var coordinate: GeoCoordinate
+    /// 水平精度（m）。負値は無効な fix の印。
+    public var horizontalAccuracy: Double
+    /// fix が取得された時刻（CLLocation の timestamp）。
+    public var capturedAt: Date
+
+    public init(coordinate: GeoCoordinate, horizontalAccuracy: Double, capturedAt: Date) {
+        self.coordinate = coordinate
+        self.horizontalAccuracy = horizontalAccuracy
+        self.capturedAt = capturedAt
+    }
+}
+
+/// +1 の瞬間に「最新の fix をヒットへ付けてよいか」の判定（純関数）。
+///
+/// 付ける条件は次の全て:
+/// - fix が存在する
+/// - fix の経過時間（`now - capturedAt`）が `maximumFixAge` 以内。
+///   未来の fix（時計ずれ等で経過時間が負）は付けない
+/// - 座標・精度が `CoordinateCapture` の妥当性（範囲・(0,0) 除外・
+///   精度100m以下）を通る
+///
+/// 付けられない場合は「座標なしのヒット」として記録する（失敗にしない）。
+/// しきい値は単体テスト（HitLocationTests）で境界ごと固定する。
+public enum HitCoordinateCapture {
+
+    /// ヒットへ付けられる fix の最大経過時間（秒）。
+    ///
+    /// 釣行中の継続更新は距離フィルタ10mで回るため、移動中は数十秒ごとに
+    /// fix が更新される。漂流・停船中は更新が止まり得るが、2分以内の fix
+    /// なら船の位置として実用上ずれは小さい（100m精度の枠内）。それより
+    /// 古い fix は「そのヒットの場所」と言えなくなるため付けない。
+    public static let maximumFixAge: TimeInterval = 120
+
+    /// 判定時点 `now` でヒットへ付けるべき座標。付けられなければ nil。
+    public static func coordinateToAttach(fix: LocationFix?, at now: Date) -> GeoCoordinate? {
+        guard let fix else { return nil }
+        let age = now.timeIntervalSince(fix.capturedAt)
+        guard age >= 0, age <= maximumFixAge else { return nil }
+        return CoordinateCapture.validated(
+            fix.coordinate,
+            horizontalAccuracy: fix.horizontalAccuracy
+        )
+    }
+}

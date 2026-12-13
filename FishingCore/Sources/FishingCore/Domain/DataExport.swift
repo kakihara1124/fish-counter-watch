@@ -156,7 +156,11 @@ public enum DataExport {
         public var tideSnapshot: TideSnapshot?
     }
 
-    /// Hit の書き出しレコード。モデルの全項目を含む（座標は Hit に存在しない）。
+    /// Hit の書き出しレコード。**ヒットの座標（latitude/longitude）を除く**
+    /// 全項目を含む。ヒット座標は 2026-12-14 にモデルへ追加されたが、
+    /// プライバシー方針により Trip/Place の座標と同じく意図的に除外し、
+    /// 型レベルでフィールド自体を持たない（T-88/T-106 の方針を維持。
+    /// 担保は HitLocationTests の書き出し除外テスト）。
     public struct HitRecord: Codable, Equatable, Sendable {
         public var id: UUID
         public var createdAt: Date

@@ -282,6 +282,11 @@ final class WatchSessionModel {
             }
             trip = active
             reloadTripData()
+            // 釣行が生きている間はタップごとのGPS記録の継続更新を回す
+            // （開始・復元経路と同じ。繰り返し呼んでよい: 開始時1回取得が
+            // 進行中の間はプロバイダ側がフラグ設定だけを行い、取得中の
+            // 距離フィルタには触らない）。
+            locationProvider.startContinuousUpdates()
             if screen == .start || screen == .startSpecies || screen == .startField {
                 screen = .counter
             } else if screen == .createSpecies,
@@ -296,6 +301,7 @@ final class WatchSessionModel {
             }
         } else if trip != nil {
             // 進行中だった釣行がリモートで消えた（全データ削除・削除同期）。
+            locationProvider.stopContinuousUpdates()
             clearTripPlan(for: trip!.id)
             trip = nil
             hits = []
@@ -388,6 +394,11 @@ final class WatchSessionModel {
         // 適用プランは開始時の写しを優先し、無ければ現在の判定で代用する。
         tripPlan = storedTripPlan(for: active.id) ?? currentPlan
         reloadTripData()
+        // 開始時に座標を取り逃したまま復元された釣行は、ここで再取得を
+        // 試みる（項目30）。
+        captureLocationIfNeeded()
+        // 復元した釣行でもタップごとのGPS記録が効くよう、継続更新を回す。
+        locationProvider.startContinuousUpdates()
     }
 
     private func storedTripPlan(for tripID: UUID) -> SubscriptionPlan? {
@@ -684,6 +695,9 @@ final class WatchSessionModel {
             // （重大-1 対応: 従来は最初の +1 まで前回釣行の値を出し続けた）。
             ComplicationSnapshotWriter.refresh(repository: repository)
             captureStartLocation(for: newTrip.id)
+            // 釣行中は位置の継続更新を回し、最新 fix を +1 へ付ける
+            // （タップごとのGPS記録。電池配慮の設定はプロバイダ側）。
+            locationProvider.startContinuousUpdates()
         } catch {
             // 開始できない場合は W1 に留まる（現場では再タップが最速の復旧）。
         }
@@ -694,7 +708,29 @@ final class WatchSessionModel {
     /// 開始はブロックしない。許可が無い・取得に失敗した場合は座標なしの
     /// まま釣行を続ける。座標は端末内のみに保存され、共有画像・CSV には
     /// 含まれない（プライバシーポリシー草案どおり）。
+    /// GPS取得の試行記録（項目30レビュー中-1: 再試行に上限と
+    /// クールダウンを持たせ、「永遠に取れない」条件で腕を上げるたびに
+    /// 取得が走り続けないようにする）。アプリ再起動でリセットされる
+    /// 内存管理で足りる（上限はセッション単位の暴走防止が目的）。
+    private var locationAttemptTripID: UUID?
+    private var locationAttemptCount = 0
+    private var lastLocationAttemptAt: Date?
+    /// 1釣行あたりの取得試行の上限（開始時の1回を含む）。
+    private static let maxLocationAttemptsPerTrip = 6
+    /// 再試行の最小間隔（秒）。
+    private static let locationRetryCooldown: TimeInterval = 180
+
+    private func noteLocationAttempt(tripID: UUID) {
+        if locationAttemptTripID != tripID {
+            locationAttemptTripID = tripID
+            locationAttemptCount = 0
+        }
+        locationAttemptCount += 1
+        lastLocationAttemptAt = Date()
+    }
+
     private func captureStartLocation(for tripID: UUID) {
+        noteLocationAttempt(tripID: tripID)
         locationProvider.requestSingleFix { [weak self] coordinate in
             guard let self, let coordinate else { return }
             // 夜間モード「自動」の日没連動用に、最後に判明した座標として保持する。
@@ -709,6 +745,36 @@ final class WatchSessionModel {
                 self.trip = try? self.repository.trip(id: tripID)
             }
         }
+    }
+
+    /// 座標がまだ無い進行中釣行に対して、取得を再試行する（項目30）。
+    ///
+    /// 背景: 取得は開始直後の1回（最大20秒）だけだった。開始直後に
+    /// 手首を下ろすと watchOS がアプリをサスペンドし、20秒の窓が
+    /// 実質動かないまま終わって取り逃す経路があった（ビルド111の修正後も
+    /// 実釣で再発）。画面がアクティブに戻るたび（＝腕を上げるたび）に
+    /// 再挑戦することで、釣行中のどこかで取れる確率を上げる。
+    ///
+    /// 暴走防止（レビュー中-1）:
+    /// - 許可が未決定の間は再試行しない（許可ダイアログの提示は開始時の
+    ///   説明フローに委ね、復帰のたびにダイアログが出る経路を作らない）。
+    ///   拒否済みも同様に対象外。
+    /// - 試行は1釣行あたり上限回数まで＋クールダウン間隔を空ける。
+    ///   正確な位置情報OFF・屋内など「永遠に取れない」条件で電池を
+    ///   使い続けないため。
+    func captureLocationIfNeeded() {
+        guard let trip, trip.state == .active,
+              trip.latitude == nil, trip.longitude == nil else { return }
+        guard !locationProvider.isCaptureInFlight else { return }
+        guard locationProvider.authorization == .authorized else { return }
+        if locationAttemptTripID == trip.id {
+            guard locationAttemptCount < Self.maxLocationAttemptsPerTrip else { return }
+            if let lastLocationAttemptAt,
+               Date().timeIntervalSince(lastLocationAttemptAt) < Self.locationRetryCooldown {
+                return
+            }
+        }
+        captureStartLocation(for: trip.id)
     }
 
     // MARK: - W1B / W3: 魚種の選択・切替（振動はさせない）
@@ -760,6 +826,16 @@ final class WatchSessionModel {
 
     // MARK: - W2: カウント操作
 
+    /// +1 の瞬間にヒットへ付ける座標（タップごとのGPS記録）。
+    ///
+    /// プロバイダが保持する最新 fix のスナップショットを同期的に読むだけ
+    /// で、GPS 取得は一切待たない。fix が無い／古い／精度不足なら nil
+    /// （＝座標なしでヒットを記録する。失敗にはしない）。
+    private func currentHitCoordinate() -> GeoCoordinate? {
+        HitCoordinateCapture.coordinateToAttach(
+            fix: locationProvider.latestFix, at: Date())
+    }
+
     /// +1（ネットイン／船に上がった瞬間に押す。上がった数だけを数える）。
     ///
     /// 振動の振り分け:
@@ -770,7 +846,9 @@ final class WatchSessionModel {
         guard let trip, let speciesID = currentSpeciesID else { return }
         let statusBefore = limitStatus
         do {
-            _ = try repository.addHit(tripID: trip.id, speciesID: speciesID, origin: .watch)
+            _ = try repository.addHit(
+                tripID: trip.id, speciesID: speciesID, origin: .watch,
+                coordinate: currentHitCoordinate())
         } catch {
             return
         }
@@ -816,7 +894,8 @@ final class WatchSessionModel {
         guard let trip, let speciesID = currentSpeciesID else { return }
         do {
             _ = try repository.addHit(
-                tripID: trip.id, speciesID: speciesID, isKept: false, origin: .watch)
+                tripID: trip.id, speciesID: speciesID, isKept: false, origin: .watch,
+                coordinate: currentHitCoordinate())
         } catch {
             return
         }
@@ -858,6 +937,8 @@ final class WatchSessionModel {
         // サマリー表示用に、状態をクリアする前の合計と内訳を控える。
         let summary = (total: totalCount, rows: breakdown)
         _ = try? repository.finishTrip(tripID: trip.id)
+        // 釣行が終われば位置の継続更新も止める（電池配慮: 回すのは釣行中のみ）。
+        locationProvider.stopContinuousUpdates()
         clearTripPlan(for: trip.id)
         if let speciesID = currentSpeciesID {
             saveLastUsedSpecies(speciesID)

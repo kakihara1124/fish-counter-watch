@@ -35,6 +35,10 @@ struct WatchRootView: View {
             if phase == .active {
                 session?.refreshDeliveredSettings()
                 session?.handleRemoteChangeApplied()
+                // 座標未取得の進行中釣行は、画面復帰のたびに再取得を
+                // 試みる（項目30: 開始直後の1回だけでは、手首を下ろして
+                // サスペンドされると取り逃すため）。
+                session?.captureLocationIfNeeded()
             }
         }
     }
