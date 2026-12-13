@@ -68,6 +68,41 @@ public enum TideChartZoom {
             rangeStart: rangeStart, rangeLength: rangeLength)
     }
 
+    /// X 軸の目盛り単位。
+    public enum AxisStrideUnit: Equatable {
+        case hour
+        case minute
+    }
+
+    /// X 軸の目盛り刻み（単位と間引き数）。
+    public struct AxisStride: Equatable {
+        public var unit: AxisStrideUnit
+        public var count: Int
+
+        public init(unit: AxisStrideUnit, count: Int) {
+            self.unit = unit
+            self.count = count
+        }
+    }
+
+    /// 表示幅に応じた X 軸の目盛り刻み。拡大するほど細かくし、拡大先でも
+    /// 時刻の目安が失われないようにする（レビュー中-1）。全体表示
+    /// （24時間超）では従来通り6時間刻み。
+    public static func axisStride(visibleLength: TimeInterval) -> AxisStride {
+        switch visibleLength {
+        case let length where length > 12 * 3600:
+            return AxisStride(unit: .hour, count: 6)
+        case let length where length > 6 * 3600:
+            return AxisStride(unit: .hour, count: 3)
+        case let length where length > 2 * 3600:
+            return AxisStride(unit: .hour, count: 1)
+        case let length where length > 3600:
+            return AxisStride(unit: .minute, count: 30)
+        default:
+            return AxisStride(unit: .minute, count: 15)
+        }
+    }
+
     /// ピンチ操作後のウィンドウ。
     ///
     /// - Parameters:

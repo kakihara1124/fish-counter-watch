@@ -1039,7 +1039,7 @@ struct TideChartData {
 /// 同じ描画を使う。配色は夜の海パレット（PhonePalette）に従う。
 ///
 /// 拡大表示（scrollable）では横スクロールに加え、ピンチでの拡大・縮小が
-/// できる（項目31追加要望 2026-12-14）。拡大は時間軸のみが対象で、中心は
+/// できる（項目34（項目31の拡大表示への追加要望）2026-12-14）。拡大は時間軸のみが対象で、中心は
 /// 表示中ウィンドウの中央。縦軸（潮位）は全体範囲で固定し、拡大・スクロール
 /// で目盛りが動かないようにする。ズームの計算とクランプは FishingCore の
 /// `TideChartZoom` が担う。ズーム状態は @State のため、拡大表示を閉じて
@@ -1054,6 +1054,8 @@ struct TideChartView: View {
     @State private var scrollStart: Date
     /// ピンチ開始時点のウィンドウ（倍率計算の基準。ジェスチャ中だけ保持）。
     @State private var pinchBase: TideChartZoom.Window?
+    /// 直前のピンチイベントの倍率（ジェスチャの再開検出に使う）。
+    @State private var pinchLastMagnification: Double?
 
     init(data: TideChartData, scrollable: Bool) {
         self.data = data
@@ -1093,22 +1095,38 @@ struct TideChartView: View {
 
     /// ピンチでの拡大・縮小。中心はジェスチャ開始時点の表示中央。
     /// 拡大中もドラッグでの移動は Charts のスクロールが担う。
+    ///
+    /// `pinchBase` は通常 `onEnded` で破棄されるが、ジェスチャが
+    /// キャンセルされると残ることがある（レビュー中-3）。その場合、
+    /// 次のジェスチャは倍率が 1 付近から再開するのに対し、前回の倍率は
+    /// 1 から離れたまま保持されているため、その不連続を検出して
+    /// 現在の表示から取り直す（古い基準でのジャンプ防止）。
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
-                let base = pinchBase ?? TideChartZoom.Window(
-                    start: scrollStart, length: visibleLength)
-                if pinchBase == nil { pinchBase = base }
+                let magnification = Double(value.magnification)
+                let looksLikeNewGesture = pinchLastMagnification == nil
+                    || (abs(magnification - 1) < 0.05
+                        && abs((pinchLastMagnification ?? 1) - 1) > 0.15)
+                if pinchBase == nil || looksLikeNewGesture {
+                    pinchBase = TideChartZoom.Window(
+                        start: scrollStart, length: visibleLength)
+                }
+                guard let base = pinchBase else { return }
                 let window = TideChartZoom.pinchedWindow(
                     rangeStart: data.dayStart,
                     rangeLength: data.rangeLength,
                     base: base,
-                    magnification: value.magnification,
+                    magnification: magnification,
                     anchor: base.center)
                 visibleLength = window.length
                 scrollStart = window.start
+                pinchLastMagnification = magnification
             }
-            .onEnded { _ in pinchBase = nil }
+            .onEnded { _ in
+                pinchBase = nil
+                pinchLastMagnification = nil
+            }
     }
 
     /// 初期表示（範囲の末尾側・既定の表示幅）に戻す。
@@ -1120,6 +1138,7 @@ struct TideChartView: View {
         visibleLength = initial.length
         scrollStart = initial.start
         pinchBase = nil
+        pinchLastMagnification = nil
     }
 
     private var chart: some View {
@@ -1185,10 +1204,23 @@ struct TideChartView: View {
         }
         .chartXScale(domain: data.dayStart...data.rangeEnd)
         .chartXAxis {
-            AxisMarks(values: .stride(by: .hour, count: 6)) { _ in
+            // 目盛り刻みは表示幅に応じて切り替える（拡大先でも時刻の
+            // 目安が残るように。レビュー中-1）。インライン表示は
+            // 全体幅で判定するため従来通り6時間刻みになる。
+            let stride = TideChartZoom.axisStride(
+                visibleLength: scrollable ? visibleLength : data.rangeLength)
+            AxisMarks(
+                values: .stride(
+                    by: stride.unit == .hour ? .hour : .minute,
+                    count: stride.count)
+            ) { _ in
                 AxisGridLine()
                 AxisTick()
-                AxisValueLabel(format: .dateTime.hour())
+                if stride.unit == .hour {
+                    AxisValueLabel(format: .dateTime.hour())
+                } else {
+                    AxisValueLabel(format: .dateTime.hour().minute())
+                }
             }
         }
         .chartYAxis {
@@ -1212,7 +1244,7 @@ struct TideChartView: View {
 
 /// タイドグラフの拡大表示（項目31）。フルスクリーンで大きく表示し、
 /// 横スクロールで期間をたどれる。ピンチで時間軸を拡大・縮小でき、
-/// ダブルタップで初期表示に戻る（項目31追加要望 2026-12-14）。
+/// ダブルタップで初期表示に戻る（項目34（項目31の拡大表示への追加要望）2026-12-14）。
 /// 背景・配色は夜の海パレットのまま。
 struct TideZoomView: View {
     @Environment(\.dismiss) private var dismiss

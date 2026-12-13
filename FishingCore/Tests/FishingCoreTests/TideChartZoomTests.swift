@@ -36,7 +36,7 @@ final class TideChartZoomTests: XCTestCase {
 
     // MARK: - ピンチ
 
-    func testPinchInAroundCenterHalvesLengthAndKeepsCenter() {
+    func testZoomInAroundCenterHalvesLengthAndKeepsCenter() {
         let base = TideChartZoom.Window(start: at(hours: 12), length: 12 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -45,7 +45,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.center, base.center)
     }
 
-    func testPinchOutDoublesLength() {
+    func testZoomOutDoublesLength() {
         let base = TideChartZoom.Window(start: at(hours: 15), length: 6 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -54,7 +54,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.center, base.center)
     }
 
-    func testPinchKeepsAnchorFraction() {
+    func testZoomKeepsAnchorFraction() {
         // アンカーがウィンドウの 1/4 の位置にある場合、拡大後も 1/4 に残る。
         let base = TideChartZoom.Window(start: at(hours: 0), length: 12 * 3600)
         let anchor = at(hours: 3)
@@ -67,7 +67,7 @@ final class TideChartZoomTests: XCTestCase {
             0.25, accuracy: 0.0001)
     }
 
-    func testPinchOutBeyondFullRangeClampsToFullRange() {
+    func testZoomOutBeyondFullRangeClampsToFullRange() {
         let base = TideChartZoom.Window(start: at(hours: 6), length: 12 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -77,7 +77,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.end, at(hours: 24))
     }
 
-    func testPinchInBeyondMinimumClampsToMinimumLength() {
+    func testZoomInBeyondMinimumClampsToMinimumLength() {
         let base = TideChartZoom.Window(start: at(hours: 12), length: 12 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -86,7 +86,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.center, base.center)
     }
 
-    func testPinchNearRangeEndClampsStart() {
+    func testZoomNearRangeEndClampsStart() {
         // 末尾近くを中心に縮小すると、末尾が範囲に収まるよう開始が引っ張られる。
         let base = TideChartZoom.Window(start: at(hours: 20), length: 2 * 3600)
         let window = TideChartZoom.pinchedWindow(
@@ -96,7 +96,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.end, at(hours: 24))
     }
 
-    func testPinchNearRangeStartClampsStart() {
+    func testZoomNearRangeStartClampsStart() {
         let base = TideChartZoom.Window(start: at(hours: 0), length: 2 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -105,7 +105,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window.start, rangeStart)
     }
 
-    func testPinchWithMagnificationOneKeepsWindow() {
+    func testZoomWithMagnificationOneKeepsWindow() {
         let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -113,7 +113,7 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window, base)
     }
 
-    func testPinchWithInvalidMagnificationKeepsClampedBase() {
+    func testZoomWithInvalidMagnificationKeepsClampedBase() {
         let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
         let window = TideChartZoom.pinchedWindow(
             rangeStart: rangeStart, rangeLength: rangeLength,
@@ -129,5 +129,97 @@ final class TideChartZoomTests: XCTestCase {
             TideChartZoom.clampedLength(1800, rangeLength: 1800), 1800)
         XCTAssertEqual(
             TideChartZoom.clampedLength(7200, rangeLength: 1800), 1800)
+    }
+
+    func testClampedLengthForEmptyRange() {
+        XCTAssertEqual(TideChartZoom.clampedLength(3600, rangeLength: 0), 0)
+        XCTAssertEqual(TideChartZoom.clampedLength(3600, rangeLength: -60), 0)
+    }
+
+    func testInitialWindowClampsLengthToMinimum() {
+        // 初期幅が下限未満なら下限（1時間）に丸められ、末尾寄せは維持される。
+        let window = TideChartZoom.initialWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            initialLength: 1800)
+        XCTAssertEqual(window.length, TideChartZoom.minimumVisibleLength)
+        XCTAssertEqual(window.end, at(hours: 24))
+    }
+
+    // MARK: - アンカーがウィンドウ外（fraction のクランプ）
+
+    func testZoomWithAnchorBeforeWindowClampsFractionToZero() {
+        let base = TideChartZoom.Window(start: at(hours: 12), length: 12 * 3600)
+        let window = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: 2, anchor: at(hours: 0))
+        XCTAssertEqual(window.length, 6 * 3600)
+        // fraction が 0 に丸められるため、ウィンドウ開始はアンカーに一致する。
+        XCTAssertEqual(window.start, at(hours: 0))
+    }
+
+    func testZoomWithAnchorAfterWindowClampsFractionToOne() {
+        let base = TideChartZoom.Window(start: at(hours: 0), length: 12 * 3600)
+        let window = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: 2, anchor: at(hours: 24))
+        XCTAssertEqual(window.length, 6 * 3600)
+        XCTAssertEqual(window.end, at(hours: 24))
+    }
+
+    // MARK: - 異常な倍率
+
+    func testZoomWithNegativeMagnificationKeepsClampedBase() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: -2, anchor: base.center)
+        XCTAssertEqual(window, base)
+    }
+
+    func testZoomWithNaNMagnificationKeepsClampedBase() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: .nan, anchor: base.center)
+        XCTAssertEqual(window, base)
+    }
+
+    // MARK: - 連続ピンチの合成
+
+    func testSequentialZoomsComposeAroundCenter() {
+        // 1回目の結果を次の基準にして2倍を2回かけると、中心を保ったまま
+        // 1回の4倍と同じ結果になる（ジェスチャ開始時点基準の性質の担保）。
+        let base = TideChartZoom.Window(start: at(hours: 6), length: 16 * 3600)
+        let once = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: 2, anchor: base.center)
+        let twice = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: once, magnification: 2, anchor: once.center)
+        let single = TideChartZoom.pinchedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, magnification: 4, anchor: base.center)
+        XCTAssertEqual(twice, single)
+        XCTAssertEqual(twice.length, 4 * 3600)
+    }
+
+    // MARK: - 目盛り刻み
+
+    func testAxisStrideBoundaries() {
+        XCTAssertEqual(
+            TideChartZoom.axisStride(visibleLength: 24 * 3600),
+            .init(unit: .hour, count: 6))
+        XCTAssertEqual(
+            TideChartZoom.axisStride(visibleLength: 12 * 3600),
+            .init(unit: .hour, count: 3))
+        XCTAssertEqual(
+            TideChartZoom.axisStride(visibleLength: 6 * 3600),
+            .init(unit: .hour, count: 1))
+        XCTAssertEqual(
+            TideChartZoom.axisStride(visibleLength: 2 * 3600),
+            .init(unit: .minute, count: 30))
+        XCTAssertEqual(
+            TideChartZoom.axisStride(visibleLength: 3600),
+            .init(unit: .minute, count: 15))
     }
 }
