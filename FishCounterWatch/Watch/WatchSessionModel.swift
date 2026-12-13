@@ -388,6 +388,9 @@ final class WatchSessionModel {
         // 適用プランは開始時の写しを優先し、無ければ現在の判定で代用する。
         tripPlan = storedTripPlan(for: active.id) ?? currentPlan
         reloadTripData()
+        // 開始時に座標を取り逃したまま復元された釣行は、ここで再取得を
+        // 試みる（項目30）。
+        captureLocationIfNeeded()
     }
 
     private func storedTripPlan(for tripID: UUID) -> SubscriptionPlan? {
@@ -709,6 +712,21 @@ final class WatchSessionModel {
                 self.trip = try? self.repository.trip(id: tripID)
             }
         }
+    }
+
+    /// 座標がまだ無い進行中釣行に対して、取得を再試行する（項目30）。
+    ///
+    /// 背景: 取得は開始直後の1回（最大20秒）だけだった。開始直後に
+    /// 手首を下ろすと watchOS がアプリをサスペンドし、20秒の窓が
+    /// 実質動かないまま終わって取り逃す経路があった（ビルド111の修正後も
+    /// 実釣で再発）。画面がアクティブに戻るたび（＝腕を上げるたび）に
+    /// 再挑戦することで、釣行中のどこかで取れる確率を上げる。
+    /// 取得中・許可拒否・座標取得済みの場合は何もしない。
+    func captureLocationIfNeeded() {
+        guard let trip, trip.latitude == nil, trip.longitude == nil else { return }
+        guard !locationProvider.isCaptureInFlight else { return }
+        guard locationProvider.authorization != .denied else { return }
+        captureStartLocation(for: trip.id)
     }
 
     // MARK: - W1B / W3: 魚種の選択・切替（振動はさせない）

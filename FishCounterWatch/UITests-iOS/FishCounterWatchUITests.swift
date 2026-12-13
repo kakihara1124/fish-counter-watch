@@ -85,21 +85,32 @@ final class FishCounterWatchUITests: XCTestCase {
                 .waitForExistence(timeout: 10),
             "釣行詳細にフィールド行がありません")
         // 項目28: 場所は登録済み一覧から選ぶ仕組みを撤去し、場所名の
-        // 直接入力に一本化した。「一覧から選ぶ」は無く、場所名の入力欄があること。
+        // 直接入力に一本化した。「一覧から選ぶ」は無いこと。
         XCTAssertFalse(app.buttons["一覧から選ぶ"].exists,
                        "釣行詳細に「一覧から選ぶ」が残っています")
         XCTAssertFalse(app.buttons["新規入力"].exists,
                        "釣行詳細に「新規入力」が残っています")
+        // 項目30: この釣行（東京湾）は場所が設定済みのため、入力欄ではなく
+        // 設定済みの場所名が明示され、「変更する」から入力欄に戻れること。
         // 場所セクションは画面下寄りにあるため、少しスクロールしてから探す。
+        let assignedName = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "東京湾")
+        ).firstMatch
+        for _ in 0..<3 where !assignedName.exists {
+            app.swipeUp()
+        }
+        XCTAssertTrue(assignedName.waitForExistence(timeout: 10),
+                      "設定済みの場所名が表示されていません")
+        let changeButton = app.buttons["変更する"]
+        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
+                      "場所の「変更する」ボタンがありません")
+        changeButton.tap()
         let placeField = app.textFields.matching(
             NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
                         "東京湾", "場所名")
         ).firstMatch
-        for _ in 0..<3 where !placeField.exists {
-            app.swipeUp()
-        }
         XCTAssertTrue(placeField.waitForExistence(timeout: 10),
-                      "釣行詳細に場所名の入力欄がありません")
+                      "変更するを押しても場所名の入力欄が出ません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 

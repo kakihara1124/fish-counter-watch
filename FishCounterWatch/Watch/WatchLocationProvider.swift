@@ -35,7 +35,16 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         super.init()
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
+        // 項目30: 既定（true）のままだと、静止していると CoreLocation が
+        // 更新を自動で止めてしまう。釣行開始時はその場で静止しているのが
+        // 普通であり、fix が来ないままタイムアウトする経路になるため、
+        // 自動停止を無効にする（取得は最大20秒で必ず止めるので電池影響は
+        // 限定的）。
+        manager.pausesLocationUpdatesAutomatically = false
     }
+
+    /// 取得リクエストが進行中かどうか（再試行の多重起動防止に使う）。
+    var isCaptureInFlight: Bool { pendingCompletion != nil }
 
     var authorization: Authorization {
         switch manager.authorizationStatus {

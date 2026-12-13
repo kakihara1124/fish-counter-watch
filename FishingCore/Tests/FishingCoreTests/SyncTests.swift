@@ -35,7 +35,9 @@ private func makeTripDTO(
     id: UUID = UUID(),
     updatedAt: TimeInterval,
     state: TripState = .active,
-    endedAt: Date? = nil
+    endedAt: Date? = nil,
+    placeID: UUID? = nil,
+    placeAssignedAt: TimeInterval? = nil
 ) -> TripDTO {
     let date = Date(timeIntervalSince1970: updatedAt)
     return TripDTO(
@@ -51,10 +53,11 @@ private func makeTripDTO(
         kind: .boat,
         latitude: nil,
         longitude: nil,
-        placeID: nil,
+        placeID: placeID,
         keepLimit: nil,
         memo: "",
-        tideSnapshot: nil
+        tideSnapshot: nil,
+        placeAssignedAt: placeAssignedAt.map { Date(timeIntervalSince1970: $0) }
     )
 }
 
@@ -82,6 +85,8 @@ final class DTOConversionTests: XCTestCase {
             longitude: 139.0
         )
         trip.memo = "メモ"
+        trip.placeID = UUID()
+        trip.placeAssignedAt = Date(timeIntervalSince1970: 1_500)
         trip.tideSnapshot = TideSnapshot(stationID: "TK", highTide1: Date(timeIntervalSince1970: 2_000), moonAge: 12.3, tideName: "大潮")
 
         let dto = TripDTO(trip)
@@ -231,6 +236,67 @@ final class RecordMergerTests: XCTestCase {
         let staleActive = makeTripDTO(id: tripID, updatedAt: 400, state: .active)
         XCTAssertEqual(try RecordMerger.apply(.trip(staleActive), in: context), .ignoredStale)
         XCTAssertEqual(try fetchTrip(id: tripID, in: context)?.state, .finished)
+    }
+
+    /// 項目30: iPhone で付けた場所が、場所を知らない Watch 側の新しい
+    /// スナップショット（終了など）で消えないこと。placeID は
+    /// placeAssignedAt によるフィールド単位の最終更新優先で守られる。
+    /// それ以外のフィールド（state 等）は従来どおりレコード全体の LWW で進む。
+    func testTripPlaceSurvivesNewerSnapshotWithoutPlace() throws {
+        let tripID = UUID()
+        let placeID = UUID()
+        // iPhone 側: 場所を割り当てた釣行（割り当て時刻 t=200）。
+        let assigned = makeTripDTO(
+            id: tripID, updatedAt: 200, placeID: placeID, placeAssignedAt: 200)
+        XCTAssertEqual(try RecordMerger.apply(.trip(assigned), in: context), .inserted)
+
+        // Watch 側: 場所を知らないまま終了したスナップショット（t=300、
+        // placeID=nil・割り当て時刻なし）が届く。
+        let finishedByWatch = makeTripDTO(
+            id: tripID, updatedAt: 300, state: .finished,
+            endedAt: Date(timeIntervalSince1970: 300))
+        XCTAssertEqual(try RecordMerger.apply(.trip(finishedByWatch), in: context), .updated)
+
+        let stored = try fetchTrip(id: tripID, in: context)
+        XCTAssertEqual(stored?.state, .finished, "終了状態は通常の LWW で進む")
+        XCTAssertEqual(stored?.placeID, placeID, "場所の割り当てが消えてはいけない")
+        XCTAssertEqual(
+            stored?.placeAssignedAt, Date(timeIntervalSince1970: 200),
+            "割り当て時刻も受信側の値が保たれる")
+    }
+
+    /// 項目30: 明示的な解除（未設定に戻す）は placeAssignedAt が進んで
+    /// 送られるため、新しいスナップショットとして正しく伝播すること。
+    func testTripPlaceUnsetPropagatesWithNewerAssignmentStamp() throws {
+        let tripID = UUID()
+        let placeID = UUID()
+        let assigned = makeTripDTO(
+            id: tripID, updatedAt: 200, placeID: placeID, placeAssignedAt: 200)
+        XCTAssertEqual(try RecordMerger.apply(.trip(assigned), in: context), .inserted)
+
+        // 解除（placeID=nil・割り当て時刻 t=400）が届く。
+        let unset = makeTripDTO(
+            id: tripID, updatedAt: 400, placeID: nil, placeAssignedAt: 400)
+        XCTAssertEqual(try RecordMerger.apply(.trip(unset), in: context), .updated)
+        XCTAssertNil(try fetchTrip(id: tripID, in: context)?.placeID)
+        XCTAssertEqual(
+            try fetchTrip(id: tripID, in: context)?.placeAssignedAt,
+            Date(timeIntervalSince1970: 400))
+    }
+
+    /// 項目30: 旧ビルド同士（placeAssignedAt が双方 nil）の移行期でも、
+    /// 受信側にある場所が「場所なし」スナップショットで消えないこと。
+    func testTripPlaceSurvivesLegacySnapshotWithoutStamps() throws {
+        let tripID = UUID()
+        let placeID = UUID()
+        let legacyAssigned = makeTripDTO(id: tripID, updatedAt: 200, placeID: placeID)
+        XCTAssertEqual(try RecordMerger.apply(.trip(legacyAssigned), in: context), .inserted)
+
+        let legacyNewer = makeTripDTO(
+            id: tripID, updatedAt: 300, state: .finished,
+            endedAt: Date(timeIntervalSince1970: 300))
+        XCTAssertEqual(try RecordMerger.apply(.trip(legacyNewer), in: context), .updated)
+        XCTAssertEqual(try fetchTrip(id: tripID, in: context)?.placeID, placeID)
     }
 
     func testSpeciesRenameMergesByID() throws {

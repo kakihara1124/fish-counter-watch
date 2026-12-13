@@ -26,6 +26,10 @@ public struct TripDTO: Codable, Sendable, Equatable {
     public var latitude: Double?
     public var longitude: Double?
     public var placeID: UUID?
+    /// `placeID` の割り当て／解除時刻（項目30: placeID のフィールド単位
+    /// 最終更新優先用）。Optional のため、このキーを含まない旧形式 JSON も
+    /// 合成 Codable の decodeIfPresent でそのまま decode できる。
+    public var placeAssignedAt: Date?
     /// 開始時に選んだフィールド（釣り場の種類）。Optional のため、
     /// このキーを含まない旧形式 JSON も合成 Codable の decodeIfPresent で
     /// そのまま decode できる（テストで担保）。
@@ -53,7 +57,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
         memo: String,
         tideSnapshot: TideSnapshot?,
         currentSpeciesID: UUID? = nil,
-        fieldID: UUID? = nil
+        fieldID: UUID? = nil,
+        placeAssignedAt: Date? = nil
     ) {
         self.id = id
         self.createdAt = createdAt
@@ -68,6 +73,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         self.latitude = latitude
         self.longitude = longitude
         self.placeID = placeID
+        self.placeAssignedAt = placeAssignedAt
         self.fieldID = fieldID
         self.keepLimit = keepLimit
         self.memo = memo
@@ -94,7 +100,8 @@ public struct TripDTO: Codable, Sendable, Equatable {
             memo: trip.memo,
             tideSnapshot: trip.tideSnapshot,
             currentSpeciesID: trip.currentSpeciesID,
-            fieldID: trip.fieldID
+            fieldID: trip.fieldID,
+            placeAssignedAt: trip.placeAssignedAt
         )
     }
 
@@ -129,6 +136,7 @@ public struct TripDTO: Codable, Sendable, Equatable {
         trip.latitude = latitude
         trip.longitude = longitude
         trip.placeID = placeID
+        trip.placeAssignedAt = placeAssignedAt
         trip.fieldID = fieldID
         trip.keepLimit = keepLimit
         trip.memo = memo

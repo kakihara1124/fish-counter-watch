@@ -34,6 +34,17 @@ public final class Trip {
     public var longitude: Double? = nil
     /// 後付けの場所（M7b）。未設定は nil（「場所未設定」）。
     public var placeID: UUID? = nil
+    /// `placeID` を最後に割り当て／解除した時刻（実機フィードバック項目30）。
+    ///
+    /// 場所の割り当ては iPhone 詳細だけの操作で、Watch は場所を知らないまま
+    /// 釣行スナップショット（魚種切替・終了など）を送る。レコード全体の
+    /// 最終更新優先では、そのスナップショットが placeID=nil のまま新しい
+    /// updatedAt を持ち、iPhone で付けた場所を消してしまう。
+    /// そのため placeID だけはこの時刻でフィールド単位の最終更新優先にし、
+    /// 古い割り当て状態を持つスナップショットでは上書きしない
+    /// （`RecordMerger` の Trip 適用を参照）。旧ビルドで作られた釣行は nil。
+    /// 追加は lightweight migration 前提（Optional・デフォルト nil）。
+    public var placeAssignedAt: Date? = nil
     /// 開始時に選んだフィールド（釣り場の種類。フィールドマスタ参照）。
     /// 未設定は nil。Place（名前つき場所）とは別概念で、後付けも可能
     /// （`TripRepository.setTripField`）。追加は lightweight migration 前提。

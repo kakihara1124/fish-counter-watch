@@ -118,12 +118,45 @@ public enum RecordMerger {
         }
         switch decision(incoming: dto.updatedAt, existing: existing.updatedAt) {
         case .update:
-            dto.apply(to: existing)
+            applyTripPreservingPlace(dto, to: existing)
             return .updated
         case .duplicate:
             return .ignoredDuplicate
         case .stale:
             return .ignoredStale
+        }
+    }
+
+    /// Trip スナップショットの適用。ただし `placeID` だけはフィールド単位の
+    /// 最終更新優先にする（実機フィードバック項目30）。
+    ///
+    /// 場所の割り当ては iPhone 詳細だけの操作で、Watch は場所を知らないまま
+    /// 釣行スナップショット（魚種切替・終了など、placeID=nil・placeAssignedAt
+    /// は受信済みの古い値）を送る。レコード全体の LWW でそのまま適用すると、
+    /// iPhone で付けた場所が Watch 側の無関係な更新で消えてしまう。
+    /// そのため、受信側の `placeAssignedAt` の方が新しい場合は placeID と
+    /// placeAssignedAt を受信側の値に保つ。明示的な解除（未設定に戻す）も
+    /// assignPlace が placeAssignedAt を進めて送るため、正しく伝播する。
+    ///
+    /// 旧ビルド同士の移行期（双方 placeAssignedAt=nil）への保護: 受信側に
+    /// 場所があり、届いたスナップショットに場所が無い場合は、割り当て
+    /// 解除と区別がつかないため受信側を保つ（Watch は場所を表示しない
+    /// ため実害は小さく、次に時刻つきの割り当て／解除が届けば収束する）。
+    private static func applyTripPreservingPlace(_ dto: TripDTO, to existing: Trip) {
+        let existingPlaceID = existing.placeID
+        let existingPlaceAssignedAt = existing.placeAssignedAt
+        dto.apply(to: existing)
+        let incomingStamp = dto.placeAssignedAt
+        let existingStamp = existingPlaceAssignedAt
+        let preserve: Bool
+        if incomingStamp == nil && existingStamp == nil {
+            preserve = dto.placeID == nil && existingPlaceID != nil
+        } else {
+            preserve = (incomingStamp ?? .distantPast) < (existingStamp ?? .distantPast)
+        }
+        if preserve {
+            existing.placeID = existingPlaceID
+            existing.placeAssignedAt = existingPlaceAssignedAt
         }
     }
 
