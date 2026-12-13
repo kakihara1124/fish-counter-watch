@@ -123,15 +123,34 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
     /// 開始時の説明フローの役割で、ここでは求めない）。許可が後から
     /// 下りた場合は `locationManagerDidChangeAuthorization` から開始する。
     /// 拒否済みなら座標なしで釣行を続ける（従来どおり失敗にしない）。
+    ///
+    /// 繰り返し呼ぶこと自体は安全だが、無条件に冪等ではない:
+    /// 開始時1回取得（`requestSingleFix`）が進行中の間は、その取得が
+    /// 設定した距離フィルタ（`kCLDistanceFilterNone`）を上書きしない
+    /// よう、継続更新の意思表示（フラグ設定）だけを行い、距離フィルタと
+    /// 更新開始には触らない。フィルタの継続更新用（10m）への復帰は
+    /// 1回取得の完了処理 `finishPending` が担う。1回取得が進行中で
+    /// なければ、従来どおり即座に継続更新を開始する。
     func startContinuousUpdates() {
+        // 新規開始（継続更新が不要→必要への遷移）のときだけ、前回釣行の
+        // fix が残っていても次回釣行の +1 に混入しないようクリアする。
+        // 既に継続更新中の再呼び出し（同期受信のたび等）では、現在の
+        // 釣行の最新 fix を消さないようクリアしない。
+        let isNewStart = !wantsContinuousUpdates
         wantsContinuousUpdates = true
+        if isNewStart {
+            latestFix = nil
+        }
         guard authorization == .authorized else { return }
+        // 1回取得が進行中なら距離フィルタに触らない（上記コメント参照）。
+        guard pendingCompletion == nil else { return }
         manager.distanceFilter = Self.continuousDistanceFilter
         manager.startUpdatingLocation()
     }
 
     /// 継続更新を止める（釣行終了時）。開始時1回取得が進行中なら、
-    /// その完了（finishPending）まで更新停止を遅らせる。
+    /// その完了（finishPending）まで更新停止を遅らせる（その間に配信で
+    /// 再セットされた latestFix は finishPending 側で消す）。
     func stopContinuousUpdates() {
         wantsContinuousUpdates = false
         latestFix = nil
@@ -179,11 +198,17 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         // 鮮度（何秒まで付けるか）の判定は付け側の
         // `HitCoordinateCapture` が capturedAt を見て行うため、ここでは
         // 年齢で弾かない（開始時1回取得側の60秒ルールとは別系統）。
+        //
+        // 保持するのは「継続更新中」か「1回取得が進行中」の場合だけに
+        // 限る。どちらでもない配信（例: 終了要求後に停止が遅れている間や
+        // 停止直後の遅延配信）で latestFix を再セットすると、終了した
+        // 釣行の座標が残り、次回釣行の +1 に混入し得るため。
         let rawCoordinate = GeoCoordinate(
             latitude: location.coordinate.latitude,
             longitude: location.coordinate.longitude
         )
-        if let validatedFix = CoordinateCapture.validated(
+        if wantsContinuousUpdates || pendingCompletion != nil,
+           let validatedFix = CoordinateCapture.validated(
             rawCoordinate,
             horizontalAccuracy: location.horizontalAccuracy
         ) {
@@ -228,6 +253,16 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         if let clError = error as? CLError, clError.code == .locationUnknown {
             return
         }
+        // `finishPending` は1回取得の終了処理なので、進行中の1回取得が
+        // ある場合だけ呼ぶ。継続更新だけが回っている状態では、許可剥奪
+        // （denied）のときに保持中の fix を消す後始末だけを行う
+        // （それ以外のエラーでは継続更新を止めず、回復を待つ）。
+        guard pendingCompletion != nil else {
+            if let clError = error as? CLError, clError.code == .denied {
+                latestFix = nil
+            }
+            return
+        }
         finishPending(with: nil)
     }
 
@@ -250,9 +285,15 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         timeoutWorkItem = nil
         if wantsContinuousUpdates {
             // 釣行中は継続更新へ引き継ぐ: 更新は止めず、距離フィルタを
-            // 継続更新用に戻す。
+            // 継続更新用に戻す。latestFix は現在の釣行の fix として
+            // 引き継ぐため消さない。
             manager.distanceFilter = Self.continuousDistanceFilter
         } else {
+            // 継続更新へ引き継がない場合は、取得中に保持した fix を
+            // ここで消す。終了要求（stopContinuousUpdates）が1回取得の
+            // 完了まで遅れている間に配信で再セットされた fix が、
+            // 釣行終了後も残って次回釣行の +1 に付くのを防ぐ。
+            latestFix = nil
             manager.stopUpdatingLocation()
         }
         let completion = pendingCompletion

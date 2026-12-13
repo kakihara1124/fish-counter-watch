@@ -283,7 +283,9 @@ final class WatchSessionModel {
             trip = active
             reloadTripData()
             // 釣行が生きている間はタップごとのGPS記録の継続更新を回す
-            // （開始・復元経路と同じ。冪等なので毎回呼んでよい）。
+            // （開始・復元経路と同じ。繰り返し呼んでよい: 開始時1回取得が
+            // 進行中の間はプロバイダ側がフラグ設定だけを行い、取得中の
+            // 距離フィルタには触らない）。
             locationProvider.startContinuousUpdates()
             if screen == .start || screen == .startSpecies || screen == .startField {
                 screen = .counter

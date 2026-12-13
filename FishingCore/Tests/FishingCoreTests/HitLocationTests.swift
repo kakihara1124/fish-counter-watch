@@ -104,6 +104,15 @@ final class HitLocationTests: XCTestCase {
 
     // MARK: - 2. 判定純粋関数 HitCoordinateCapture
 
+    /// 仕様値そのものをリテラルで固定する（レビュー小-1対応）。
+    /// 境界テストは定数を参照して境界を作るため、定数値が仕様
+    /// （鮮度120秒／精度100m）からずれても追随して通ってしまう。
+    /// ここでリテラル assert し、定数の変更があれば検出できるようにする。
+    func testSpecificationThresholdsAreFixedLiterals() {
+        XCTAssertEqual(HitCoordinateCapture.maximumFixAge, 120)
+        XCTAssertEqual(CoordinateCapture.maximumAcceptableAccuracy, 100)
+    }
+
     func testFreshFixIsAttached() {
         let now = Date(timeIntervalSince1970: 10_000)
         XCTAssertEqual(
