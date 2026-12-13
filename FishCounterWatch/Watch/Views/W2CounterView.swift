@@ -44,6 +44,10 @@ struct W2CounterView: View {
                         Text(limitLabel)
                             .font(.system(size: 11))
                             .foregroundStyle(palette.textSub)
+                            // 長い魚種名と併記されても折り返してヘッダーが
+                            // 伸びないようにする（レビュー中-4）。
+                            .lineLimit(1)
+                            .minimumScaleFactor(0.7)
                     }
                     // W1 と同じゲート: 夜間モードが使えないプランでは出さない。
                     if session.canUseNightMode {
@@ -54,7 +58,7 @@ struct W2CounterView: View {
                                 .font(.system(size: 13, weight: .bold))
                                 .foregroundStyle(
                                     session.isNight ? palette.accent : palette.actionBright)
-                                .frame(width: 30, height: 24)
+                                .frame(width: 34, height: 28)
                                 .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)

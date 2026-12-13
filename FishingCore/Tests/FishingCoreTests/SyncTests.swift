@@ -299,6 +299,52 @@ final class RecordMergerTests: XCTestCase {
         XCTAssertEqual(try fetchTrip(id: tripID, in: context)?.placeID, placeID)
     }
 
+    /// 項目30（レビュー中-2）: 解除した後に、古い割り当てスナップショットが
+    /// 遅れて届いても場所が復活しないこと。遅着スナップショットは
+    /// updatedAt が新しい（レコード判定は .update を通る）ため、
+    /// フィールド単位LWWが実際に効く経路を固定する。
+    func testTripPlaceUnsetIsNotResurrectedByOlderAssignment() throws {
+        let tripID = UUID()
+        let placeID = UUID()
+        let assigned = makeTripDTO(
+            id: tripID, updatedAt: 200, placeID: placeID, placeAssignedAt: 200)
+        XCTAssertEqual(try RecordMerger.apply(.trip(assigned), in: context), .inserted)
+
+        let unset = makeTripDTO(
+            id: tripID, updatedAt: 400, placeID: nil, placeAssignedAt: 400)
+        XCTAssertEqual(try RecordMerger.apply(.trip(unset), in: context), .updated)
+        XCTAssertNil(try fetchTrip(id: tripID, in: context)?.placeID)
+
+        // 割り当て時点のスナップショットが、無関係な更新で updatedAt だけ
+        // 進んで遅着する（placeAssignedAt は古いまま）。
+        let lateAssignment = makeTripDTO(
+            id: tripID, updatedAt: 500, placeID: placeID, placeAssignedAt: 200)
+        XCTAssertEqual(try RecordMerger.apply(.trip(lateAssignment), in: context), .updated)
+        let stored = try fetchTrip(id: tripID, in: context)
+        XCTAssertNil(stored?.placeID, "解除した場所が古い割り当てで復活してはいけない")
+        XCTAssertEqual(
+            stored?.placeAssignedAt, Date(timeIntervalSince1970: 400),
+            "割り当て時刻は解除時の値が保たれる")
+    }
+
+    /// 項目30（レビュー小-6）: placeAssignedAt を含まない旧形式の JSON
+    /// （旧ビルドが送る形式）でも TripDTO が decode でき、値は nil に
+    /// なること（後方互換の固定）。
+    func testTripDTODecodesLegacyJSONWithoutPlaceAssignedAt() throws {
+        let dto = makeTripDTO(
+            id: UUID(), updatedAt: 200, placeID: UUID(), placeAssignedAt: 200)
+        let data = try JSONEncoder().encode(dto)
+        var object = try XCTUnwrap(
+            JSONSerialization.jsonObject(with: data) as? [String: Any])
+        XCTAssertNotNil(object["placeAssignedAt"], "前提: 新形式にはキーが含まれる")
+        object.removeValue(forKey: "placeAssignedAt")
+        let legacyData = try JSONSerialization.data(withJSONObject: object)
+        let decoded = try JSONDecoder().decode(TripDTO.self, from: legacyData)
+        XCTAssertNil(decoded.placeAssignedAt)
+        XCTAssertEqual(decoded.placeID, dto.placeID)
+        XCTAssertEqual(decoded.id, dto.id)
+    }
+
     func testSpeciesRenameMergesByID() throws {
         let speciesID = UUID()
         let date = Date(timeIntervalSince1970: 100)

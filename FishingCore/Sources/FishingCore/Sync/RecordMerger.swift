@@ -142,6 +142,14 @@ public enum RecordMerger {
     /// 場所があり、届いたスナップショットに場所が無い場合は、割り当て
     /// 解除と区別がつかないため受信側を保つ（Watch は場所を表示しない
     /// ため実害は小さく、次に時刻つきの割り当て／解除が届けば収束する）。
+    ///
+    /// 適用範囲の明記（レビュー中-2）: このフィールド単位LWWは、レコード
+    /// 全体の decision が `.update` のときにだけ発動する補助ガードであり、
+    /// stale / duplicate と判定されたスナップショットは場所ごと丸ごと
+    /// 破棄される。現行の `assignPlace` は placeAssignedAt と updatedAt を
+    /// 同時刻で進めるため通常経路では問題にならない。また削除世代の
+    /// 強制適用経路（論理削除スナップショット）は場所保持を経由しない
+    /// （削除済み釣行に場所の意味はないため意図的）。
     private static func applyTripPreservingPlace(_ dto: TripDTO, to existing: Trip) {
         let existingPlaceID = existing.placeID
         let existingPlaceAssignedAt = existing.placeAssignedAt

@@ -94,6 +94,19 @@ struct TripDetailView: View {
                     data: data,
                     stationName: tideStationName ?? tideDays[0].stationID
                 )
+            } else {
+                // 条件が外れた場合でも閉じられない空カバーにしない
+                // （レビュー中-3: フォールバックにも閉じる導線を置く）。
+                ZStack {
+                    PhonePalette.bg.ignoresSafeArea()
+                    VStack(spacing: 16) {
+                        Text("グラフを表示できません")
+                            .font(.system(size: 14))
+                            .foregroundStyle(PhonePalette.textSub)
+                        Button("閉じる") { showTideZoom = false }
+                            .foregroundStyle(PhonePalette.accent)
+                    }
+                }
             }
         }
     }
@@ -288,7 +301,7 @@ struct TripDetailView: View {
             // 明示する表示へ切り替える。以前は設定しても入力欄の見た目が
             // 変わらず（変化は「未設定に戻す」の出現だけ）、「設定できない」
             // と感じられたため。変更は「変更する」から入力欄に戻す。
-            if let placeID = trip.placeID, !editingPlace,
+            if trip.placeID != nil, !editingPlace,
                let assignedName = model.placeName(for: trip) {
                 HStack {
                     Text("場所名")
@@ -738,12 +751,20 @@ struct TripDetailView: View {
                     .font(.system(size: 11))
                     .foregroundStyle(PhonePalette.textSub)
                 Spacer()
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 10))
-                    .foregroundStyle(PhonePalette.textSub)
-                Text("グラフをタップで拡大")
-                    .font(.system(size: 11))
-                    .foregroundStyle(PhonePalette.textSub)
+                // 拡大の起動はグラフのタップでもできるが、VoiceOver でも
+                // 開けるよう明示ボタンも置く（レビュー中-3）。
+                Button {
+                    showTideZoom = true
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "magnifyingglass")
+                            .font(.system(size: 10))
+                        Text("グラフを拡大")
+                            .font(.system(size: 11))
+                    }
+                    .foregroundStyle(PhonePalette.accent)
+                }
+                .buttonStyle(.borderless)
             }
             .phoneListRow()
             Text("\(tideStationName ?? day.stationID) の潮位表（気象庁のデータを使用）")

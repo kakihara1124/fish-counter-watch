@@ -697,7 +697,29 @@ final class WatchSessionModel {
     /// 開始はブロックしない。許可が無い・取得に失敗した場合は座標なしの
     /// まま釣行を続ける。座標は端末内のみに保存され、共有画像・CSV には
     /// 含まれない（プライバシーポリシー草案どおり）。
+    /// GPS取得の試行記録（項目30レビュー中-1: 再試行に上限と
+    /// クールダウンを持たせ、「永遠に取れない」条件で腕を上げるたびに
+    /// 取得が走り続けないようにする）。アプリ再起動でリセットされる
+    /// 内存管理で足りる（上限はセッション単位の暴走防止が目的）。
+    private var locationAttemptTripID: UUID?
+    private var locationAttemptCount = 0
+    private var lastLocationAttemptAt: Date?
+    /// 1釣行あたりの取得試行の上限（開始時の1回を含む）。
+    private static let maxLocationAttemptsPerTrip = 6
+    /// 再試行の最小間隔（秒）。
+    private static let locationRetryCooldown: TimeInterval = 180
+
+    private func noteLocationAttempt(tripID: UUID) {
+        if locationAttemptTripID != tripID {
+            locationAttemptTripID = tripID
+            locationAttemptCount = 0
+        }
+        locationAttemptCount += 1
+        lastLocationAttemptAt = Date()
+    }
+
     private func captureStartLocation(for tripID: UUID) {
+        noteLocationAttempt(tripID: tripID)
         locationProvider.requestSingleFix { [weak self] coordinate in
             guard let self, let coordinate else { return }
             // 夜間モード「自動」の日没連動用に、最後に判明した座標として保持する。
@@ -721,11 +743,26 @@ final class WatchSessionModel {
     /// 実質動かないまま終わって取り逃す経路があった（ビルド111の修正後も
     /// 実釣で再発）。画面がアクティブに戻るたび（＝腕を上げるたび）に
     /// 再挑戦することで、釣行中のどこかで取れる確率を上げる。
-    /// 取得中・許可拒否・座標取得済みの場合は何もしない。
+    ///
+    /// 暴走防止（レビュー中-1）:
+    /// - 許可が未決定の間は再試行しない（許可ダイアログの提示は開始時の
+    ///   説明フローに委ね、復帰のたびにダイアログが出る経路を作らない）。
+    ///   拒否済みも同様に対象外。
+    /// - 試行は1釣行あたり上限回数まで＋クールダウン間隔を空ける。
+    ///   正確な位置情報OFF・屋内など「永遠に取れない」条件で電池を
+    ///   使い続けないため。
     func captureLocationIfNeeded() {
-        guard let trip, trip.latitude == nil, trip.longitude == nil else { return }
+        guard let trip, trip.state == .active,
+              trip.latitude == nil, trip.longitude == nil else { return }
         guard !locationProvider.isCaptureInFlight else { return }
-        guard locationProvider.authorization != .denied else { return }
+        guard locationProvider.authorization == .authorized else { return }
+        if locationAttemptTripID == trip.id {
+            guard locationAttemptCount < Self.maxLocationAttemptsPerTrip else { return }
+            if let lastLocationAttemptAt,
+               Date().timeIntervalSince(lastLocationAttemptAt) < Self.locationRetryCooldown {
+                return
+            }
+        }
         captureStartLocation(for: trip.id)
     }
 

@@ -36,10 +36,12 @@ final class WatchLocationProvider: NSObject, CLLocationManagerDelegate {
         manager.delegate = self
         manager.desiredAccuracy = kCLLocationAccuracyHundredMeters
         // 項目30: 既定（true）のままだと、静止していると CoreLocation が
-        // 更新を自動で止めてしまう。釣行開始時はその場で静止しているのが
-        // 普通であり、fix が来ないままタイムアウトする経路になるため、
+        // 更新継続中に自動で止めてしまうことがある。釣行開始時はその場で
+        // 静止しているのが普通であり、その経路で fix を取り逃さないよう
         // 自動停止を無効にする（取得は最大20秒で必ず止めるので電池影響は
-        // 限定的）。
+        // 限定的）。なおアプリのサスペンド自体はこれでは防げないため、
+        // サスペンドで窓が動かなかった場合の対策は呼び出し側の再試行
+        // （WatchSessionModel.captureLocationIfNeeded）が担う。
         manager.pausesLocationUpdatesAutomatically = false
     }
 

@@ -437,9 +437,11 @@ final class TripRepositoryTests: XCTestCase {
         let unset = try repository.trip(id: trip.id)
         XCTAssertNil(unset?.placeID)
         XCTAssertEqual(unset?.placeAssignedAt, unset?.updatedAt)
-        XCTAssertGreaterThanOrEqual(
-            unset?.placeAssignedAt ?? .distantPast,
-            assigned?.placeAssignedAt ?? .distantFuture)
+        // 解除後もスタンプが存在し、割り当て時より後退しないこと
+        // （レビュー小-6: nil 混入で検証が空転しない形に固定）。
+        let assignedStamp = try XCTUnwrap(assigned?.placeAssignedAt)
+        let unsetStamp = try XCTUnwrap(unset?.placeAssignedAt)
+        XCTAssertGreaterThanOrEqual(unsetStamp, assignedStamp)
     }
 
     // MARK: - 場所の find-or-create（項目28）
