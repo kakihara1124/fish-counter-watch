@@ -300,35 +300,63 @@ struct TripDetailView: View {
             // 明示する表示へ切り替える。以前は設定しても入力欄の見た目が
             // 変わらず（変化は「未設定に戻す」の出現だけ）、「設定できない」
             // と感じられたため。変更は「変更する」から入力欄に戻す。
-            if trip.placeID != nil, !editingPlace,
-               let assignedName = model.placeName(for: trip) {
-                HStack {
-                    Text("場所名")
+            // 項目33: 設定済みの状態からの「変更する／やっぱりやめる」が
+            // 分かりにくい、という実機フィードバックへの対応。従来は名前の
+            // 行と操作の行が分かれ、編集中の「キャンセル」が入力欄とは別の
+            // 行に単独で出ていた（キーボード表示時は見えにくい）。魚種・
+            // フィールドマスタの作法に統一し、表示は「名前＋変更する＋
+            // 未設定に戻す」を1行に、編集は「入力欄＋保存＋キャンセル」を
+            // 1行にまとめる。確定はマスタと同じ「保存」に揃える。
+            if trip.placeID != nil, let assignedName = model.placeName(for: trip) {
+                if editingPlace {
+                    HStack {
+                        TextField("場所名", text: $placeNameText)
+                            .textFieldStyle(.roundedBorder)
+                        Button("保存") {
+                            model.createPlaceAndAssign(tripID: trip.id, name: placeNameText)
+                            // 保存後は割り当てられた場所の正式名（トリム済み）に
+                            // 再同期してから表示状態へ戻る（レビュー小-2）。
+                            if let updatedTrip = model.trip(id: trip.id),
+                               let savedName = model.placeName(for: updatedTrip) {
+                                placeNameText = savedName
+                                editingPlace = false
+                            }
+                        }
+                        .buttonStyle(.plain)
+                        .disabled(placeNameText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .foregroundStyle(PhonePalette.accent)
+                        Button("キャンセル") {
+                            // 入力を破棄して元の名前の表示に戻る（やっぱりやめる）。
+                            editingPlace = false
+                            placeNameText = assignedName
+                        }
+                        .buttonStyle(.plain)
+                        .foregroundStyle(PhonePalette.textSub)
+                    }
+                    .phoneListRow()
+                } else {
+                    HStack {
+                        Text(assignedName)
+                            .font(.system(size: 15, weight: .semibold))
+                            .foregroundStyle(PhonePalette.text)
+                        Spacer()
+                        Button("変更する") {
+                            placeNameText = assignedName
+                            editingPlace = true
+                        }
+                        .buttonStyle(.plain)
+                        .font(.system(size: 13))
+                        .foregroundStyle(PhonePalette.accent)
+                        Button("未設定に戻す") {
+                            model.assignPlace(tripID: trip.id, placeID: nil)
+                            placeNameText = ""
+                        }
+                        .buttonStyle(.plain)
                         .font(.system(size: 13))
                         .foregroundStyle(PhonePalette.textSub)
-                    Spacer()
-                    Text(assignedName)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(PhonePalette.text)
-                }
-                .phoneListRow()
-
-                HStack {
-                    Button("変更する") {
-                        placeNameText = assignedName
-                        editingPlace = true
                     }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(PhonePalette.accent)
-                    Spacer()
-                    Button("未設定に戻す") {
-                        model.assignPlace(tripID: trip.id, placeID: nil)
-                        placeNameText = ""
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(PhonePalette.textSub)
+                    .phoneListRow()
                 }
-                .phoneListRow()
             } else {
                 HStack {
                     TextField("場所名（例: 東京湾・タイ船）", text: $placeNameText)
@@ -348,17 +376,7 @@ struct TripDetailView: View {
                 }
                 .phoneListRow()
 
-                if editingPlace {
-                    Button("キャンセル") {
-                        editingPlace = false
-                        if let updatedTrip = model.trip(id: trip.id) {
-                            placeNameText = model.placeName(for: updatedTrip) ?? ""
-                        }
-                    }
-                    .buttonStyle(.borderless)
-                    .foregroundStyle(PhonePalette.textSub)
-                    .phoneListRow()
-                } else if trip.placeID != nil {
+                if trip.placeID != nil {
                     // placeName が解決できない場合（場所名の読み込み前など）の
                     // フォールバック: 解除導線だけは常に出す。
                     Button("未設定に戻す") {
