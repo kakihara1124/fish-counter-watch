@@ -98,11 +98,30 @@ final class SubscriptionManager {
         products.first { SubscriptionProductID.plan(for: $0.id) == plan }
     }
 
+    /// 購入済みのプランそのもの（有効プランとは別）。
+    ///
+    /// max方式では初月解放中にスタンダードを購入すると有効プランは
+    /// プロ（由来 introUnlock）になるため、`state` からは購入済み
+    /// プランが分からない。プラン画面の行表示（購入済み／変更する）は
+    /// こちらを正とする。
+    var purchasedPlan: SubscriptionPlan? {
+        lastPurchased.flatMap { SubscriptionProductID.plan(for: $0.productID) }
+    }
+
     // MARK: - 購入・復元・管理
 
     /// 購入する。成功したら購入状態を読み直して即時反映する（§5.4）。
+    ///
+    /// 成功時は種別（新規購入／アップグレード／ダウングレード）に応じた
+    /// notice を必ず出す。特にダウングレードは次回更新時まで有効プランが
+    /// 変わらず画面が無変化になるため、案内がないと切り替わったか
+    /// 分からない（プラン切り替えUX修正）。
     func purchase(_ product: Product) async {
         notice = nil
+        // 種別判定は購入「前」の購入済みプランで行う。購入後の読み直しでは
+        // ダウングレード時に旧プランのまま返るため、対象プランは商品から取る。
+        let previousPurchasedPlan = purchasedPlan
+        let targetPlan = SubscriptionProductID.plan(for: product.id)
         do {
             let result = try await product.purchase()
             switch result {
@@ -111,6 +130,12 @@ final class SubscriptionManager {
                     await transaction.finish()
                 }
                 await refreshEntitlements()
+                if let targetPlan {
+                    notice = Self.purchaseNotice(
+                        kind: EntitlementService.planChangeKind(
+                            from: previousPurchasedPlan, to: targetPlan),
+                        targetPlan: targetPlan)
+                }
             case .userCancelled:
                 break
             case .pending:
@@ -120,6 +145,32 @@ final class SubscriptionManager {
             }
         } catch {
             notice = "購入を完了できませんでした。通信環境を確認してもう一度お試しください。"
+        }
+    }
+
+    /// 購入成功時の案内文（種別別）。
+    ///
+    /// 文言は Apple の実挙動に合わせる: アップグレードは即時反映＋
+    /// 旧プランの未経過分は日割り調整、ダウングレードは次回更新日に反映。
+    static func purchaseNotice(kind: PlanChangeKind, targetPlan: SubscriptionPlan) -> String {
+        let name = planDisplayName(targetPlan)
+        switch kind {
+        case .newPurchase:
+            return "\(name)を開始しました"
+        case .upgrade:
+            return "\(name)に変更しました。すぐに切り替わります。旧プランの未経過分は日割りで調整されます。"
+        case .downgrade:
+            return "次回更新日から\(name)に切り替わります。それまでは現在のプランのまま使えます"
+        case .samePlan:
+            return "すでに\(name)をご利用中です"
+        }
+    }
+
+    static func planDisplayName(_ plan: SubscriptionPlan) -> String {
+        switch plan {
+        case .free: return "フリー"
+        case .standard: return "スタンダード"
+        case .pro: return "プロ"
         }
     }
 
@@ -150,7 +201,8 @@ final class SubscriptionManager {
         }
     }
 
-    /// App Store のサブスクリプション管理画面を開く（解約・プラン変更の導線）。
+    /// App Store のサブスクリプション管理画面を開く（解約の導線。
+    /// プラン変更はプラン画面の各プランのボタンから直接行う）。
     ///
     /// 開けない環境（商品未登録・購入履歴なし・シーン取得失敗など）では
     /// エラーを握り潰さず、開けなかった旨と App Store アプリ側の代替
