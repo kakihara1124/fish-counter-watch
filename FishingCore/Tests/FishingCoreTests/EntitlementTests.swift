@@ -161,6 +161,40 @@ final class EntitlementTests: XCTestCase {
         XCTAssertNil(SubscriptionProductID.plan(for: "com.kakihara1124.fishcounterwatch.pro.monthly"))
     }
 
+    // MARK: - プラン変更の種別判定
+
+    func testPlanChangeKindNewPurchaseWhenNothingPurchased() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: nil, to: .standard), .newPurchase)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: nil, to: .pro), .newPurchase)
+    }
+
+    func testPlanChangeKindNewPurchaseFromFree() {
+        // フリーは「購入済みプランなし」と同義なので新規購入。
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .free, to: .standard), .newPurchase)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .free, to: .pro), .newPurchase)
+    }
+
+    func testPlanChangeKindUpgrade() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .standard, to: .pro), .upgrade)
+    }
+
+    func testPlanChangeKindDowngrade() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .pro, to: .standard), .downgrade)
+    }
+
+    func testPlanChangeKindSamePlan() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .standard, to: .standard), .samePlan)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .pro, to: .pro), .samePlan)
+    }
+
     // MARK: - EntitlementState の配信往復
 
     func testEntitlementStateRoundTrip() throws {

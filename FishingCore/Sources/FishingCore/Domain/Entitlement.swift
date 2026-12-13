@@ -94,6 +94,22 @@ public enum SubscriptionProductID {
     }
 }
 
+/// プラン変更の種別（同一サブスクリプショングループ内の切り替え）。
+///
+/// Apple の実挙動に合わせた分類で、購入後の案内文の出し分けに使う:
+/// - アップグレードは即時反映され、旧プランの未経過分は日割り調整される
+/// - ダウングレードは次回更新日から反映され、それまでは現在のプランが続く
+public enum PlanChangeKind: String, Codable, Sendable, Equatable {
+    /// 購入済みプランが無い状態からの新規購入。
+    case newPurchase
+    /// 上位プランへの変更（例: スタンダード→プロ）。
+    case upgrade
+    /// 下位プランへの変更（例: プロ→スタンダード）。
+    case downgrade
+    /// 購入済みプランと同じプラン（通常は画面側で購入導線を出さない）。
+    case samePlan
+}
+
 /// 購入済みサブスクリプション1件（StoreKit の Transaction からアプリ側が
 /// 抜き出した最小情報）。判定ロジックを StoreKit 非依存でテストできるよう、
 /// 境界の型として切り出している。
@@ -147,6 +163,29 @@ public enum EntitlementService {
                 let r = SubscriptionProductID.plan(for: rhs.productID)?.rank ?? -1
                 return l < r
             }
+    }
+
+    /// プラン変更の種別を判定する（純関数）。
+    ///
+    /// 比較対象は「購入由来のプラン」同士であり、初月解放で有効に
+    /// なっているプランは購入ではないので含めない（呼び出し側は
+    /// 購入済みプランを渡すこと。解放中・未購入なら nil を渡し、
+    /// 新規購入として扱われる）。
+    /// フリー（rank 0）から有料プランへの購入も新規購入として扱う。
+    public static func planChangeKind(
+        from previousPurchasedPlan: SubscriptionPlan?,
+        to newPlan: SubscriptionPlan
+    ) -> PlanChangeKind {
+        guard let previousPurchasedPlan, previousPurchasedPlan != .free else {
+            return .newPurchase
+        }
+        if newPlan.rank > previousPurchasedPlan.rank {
+            return .upgrade
+        }
+        if newPlan.rank < previousPurchasedPlan.rank {
+            return .downgrade
+        }
+        return .samePlan
     }
 
     /// 有効プランを判定する。
