@@ -208,9 +208,13 @@ def main():
 
     # ---- reuse an existing upload with the same file name, if any ----
     image = None
-    for path in (f"/v1/appAssetLibraries/{lib_id}/appAssetLibraryImages",
-                 f"/v1/appAssetLibraries/{lib_id}/images"):
-        items, st2, _raw = c.get_all(path, params={"limit": 200})
+    list_attempts = [
+        (f"/v1/appAssetLibraries/{lib_id}/appAssetLibraryImages", {"limit": 200}),
+        (f"/v1/appAssetLibraries/{lib_id}/images", {"limit": 200}),
+        ("/v1/appAssetLibraryImages", {"filter[assetLibrary]": lib_id, "limit": 200}),
+    ]
+    for path, prm in list_attempts:
+        items, st2, _raw = c.get_all(path, params=prm)
         if st2 == 200:
             for it in items:
                 if (it.get("attributes") or {}).get("fileName") == FILE_NAME:
@@ -227,7 +231,7 @@ def main():
                          "attributes": {"fileName": FILE_NAME,
                                         "fileSize": len(blob),
                                         "category": CATEGORY},
-                         "relationships": {"appAssetLibrary": rel(lib_type, lib_id)}}}
+                         "relationships": {"assetLibrary": rel(lib_type, lib_id)}}}
         st, resp = c.request("POST", "/v1/appAssetLibraryImages", body=body)
         if st != 201 or not resp.get("data"):
             report_errors("POST appAssetLibraryImages (reserve)", st, resp)
