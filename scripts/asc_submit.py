@@ -144,6 +144,8 @@ def report_errors(label, status, data):
     meta = data.get("meta")
     if meta:
         print(f"  !! {label} meta: {json.dumps(meta, ensure_ascii=False)[:4000]}")
+    # Full body dump: associatedErrors may be nested inside error objects.
+    print(f"  !! {label} FULL BODY: {json.dumps(data, ensure_ascii=False)[:8000]}")
 
 
 def rel(rtype, rid):
@@ -265,6 +267,19 @@ def main():
             print(f"RESULT: FAILED no versions for subscription {pid}")
             return 1
         sub_versions[pid] = ev
+        # Diagnostic: what is attached to the subscriptionVersion?
+        svid = ev["id"]
+        print(f"  subscriptionVersion attrs: {json.dumps(ev['attributes'], ensure_ascii=False)}")
+        print(f"  subscriptionVersion relationships: "
+              f"{json.dumps({k: (v or {}).get('data') for k, v in (ev.get('relationships') or {}).items()}, ensure_ascii=False)}")
+        st2, shot = c.request("GET", f"/v1/subscriptionVersions/{svid}/appStoreReviewScreenshot")
+        print(f"  GET subscriptionVersion appStoreReviewScreenshot: HTTP {st2} "
+              f"{json.dumps(shot, ensure_ascii=False)[:600]}")
+        st3, locs = c.request("GET", f"/v1/subscriptionVersions/{svid}/localizations")
+        print(f"  GET subscriptionVersion localizations: HTTP {st3} count={len(locs.get('data', []))}")
+        sattrs = s["attributes"]
+        print(f"  subscription attrs: reviewNote={sattrs.get('reviewNote')!r} "
+              f"familySharable={sattrs.get('familySharable')} groupLevel={sattrs.get('groupLevel')}")
 
     # ---- find or create review submission ----
     subs_list, st, raw_s = c.get_all(f"/v1/apps/{app_id}/reviewSubmissions",
