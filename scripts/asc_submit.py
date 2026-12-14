@@ -1,12 +1,22 @@
 #!/usr/bin/env python3
 """Submit Fish Counter Watch v1.0 + both subscriptions for App Store review.
 
-Uses the reviewSubmissions API:
-  1. Find (or create) the app's review submission for platform IOS.
-  2. Add reviewSubmissionItems for the appStoreVersion and for each
-     subscription (Pro / Standard) that is not already an item.
-  3. PATCH the submission with submitted=true.
-  4. Verify and print the resulting states (submission, version, subs).
+Uses the reviewSubmissions API (ASC API 4.4.1+ versioned model):
+  1. Preflight diagnostics (version copyright, build export compliance,
+     price schedule, subscription / group version states).
+  2. Find (or create) the app's review submission for platform IOS.
+  3. Add reviewSubmissionItems for:
+       - the appStoreVersion,
+       - each subscription's subscriptionVersion (Pro / Standard),
+       - the subscriptionGroupVersion (first submission of the group).
+     (The old `subscription` relationship no longer exists on
+     reviewSubmissionItems; versions are the reviewable entities.)
+  4. PATCH the submission with submitted=true.
+  5. Verify and print the resulting states (submission, version, subs).
+
+On any item-add failure the FULL error body (including
+meta.associatedErrors, which names the failing gates) is printed and
+the submission is NOT submitted.
 
 Idempotent: if a submission is already WAITING_FOR_REVIEW / IN_REVIEW,
 nothing is changed and the current states are reported instead.
@@ -101,7 +111,7 @@ class Client:
             try:
                 parsed = json.loads(raw) if raw else {}
             except json.JSONDecodeError:
-                parsed = {"raw": raw[:500]}
+                parsed = {"raw": raw[:2000]}
             return e.code, parsed
 
     def get_all(self, path, params=None):
@@ -127,11 +137,13 @@ def report_errors(label, status, data):
         msg = f"{label}: HTTP {status} (no error details)"
         print(f"  !! {msg}")
         failures.append(msg)
-        return
     for e in errs:
         msg = f"{label}: HTTP {status} code={e.get('code')} title={e.get('title')} detail={e.get('detail')}"
         print(f"  !! {msg}")
         failures.append(msg)
+    meta = data.get("meta")
+    if meta:
+        print(f"  !! {label} meta: {json.dumps(meta, ensure_ascii=False)[:4000]}")
 
 
 def rel(rtype, rid):
@@ -146,6 +158,14 @@ def item_targets(item):
         if d:
             out.add((d.get("type"), d.get("id")))
     return out
+
+
+def editable_version_of(versions):
+    """Pick the version in an editable (PREPARE_FOR_SUBMISSION) state."""
+    for v in versions:
+        if v["attributes"].get("state") == "PREPARE_FOR_SUBMISSION":
+            return v
+    return versions[0] if versions else None
 
 
 def main():
@@ -165,7 +185,6 @@ def main():
     version = next((v for v in versions
                     if v["attributes"].get("appStoreState") == "PREPARE_FOR_SUBMISSION"), None)
     if version is None:
-        # Maybe already submitted: report current states and stop.
         for v in versions:
             print(f"version {v['attributes'].get('versionString')} "
                   f"state={v['attributes'].get('appStoreState')}")
@@ -173,9 +192,10 @@ def main():
         return 1
     vid = version["id"]
     brel = ((version.get("relationships") or {}).get("build") or {}).get("data") or {}
+    build_id = brel.get("id")
     bver = None
     for inc in raw.get("included", []) if isinstance(raw, dict) else []:
-        if inc["type"] == "builds" and inc["id"] == brel.get("id"):
+        if inc["type"] == "builds" and inc["id"] == build_id:
             bver = inc["attributes"].get("version")
     print(f"version id={vid} versionString={version['attributes'].get('versionString')} "
           f"attachedBuild={bver} expected={EXPECTED_BUILD}")
@@ -183,20 +203,68 @@ def main():
         print(f"RESULT: FAILED attached build is {bver!r}, expected {EXPECTED_BUILD!r}. Not submitting.")
         return 1
 
-    # ---- subscriptions ----
+    # ---- preflight diagnostics ----
+    print("---- PREFLIGHT ----")
+    va = version["attributes"]
+    print(f"version attrs: copyright={va.get('copyright')!r} releaseType={va.get('releaseType')}")
+    if build_id:
+        st, bdata = c.request("GET", f"/v1/builds/{build_id}")
+        if st == 200 and bdata.get("data"):
+            ba = bdata["data"]["attributes"]
+            print(f"build attrs: version={ba.get('version')} processingState={ba.get('processingState')} "
+                  f"usesNonExemptEncryption={ba.get('usesNonExemptEncryption')}")
+        else:
+            report_errors("GET build", st, bdata)
+    st, ps = c.request("GET", f"/v1/apps/{app_id}/appPriceSchedule",
+                       params={"include": "manualPrices,automaticPrices,baseTerritory"})
+    if st == 200 and ps.get("data"):
+        inc = ps.get("included", [])
+        manual = [i for i in inc if i["type"] == "appPrices"]
+        base = [i for i in inc if i["type"] == "territories"]
+        print(f"priceSchedule: manualPrices={len(manual)} baseTerritory={[t['id'] for t in base]}")
+    else:
+        report_errors("GET appPriceSchedule", st, ps)
+    infos, _, _ = c.get_all(f"/v1/apps/{app_id}/appInfos", params={"limit": 10})
+    for info in infos:
+        ia = info["attributes"]
+        print(f"appInfo: state={ia.get('appStoreState')} "
+              f"contentRightsDeclaration={ia.get('contentRightsDeclaration')!r}")
+
+    # ---- subscriptions + their versions ----
     subs_by_pid = {}
+    sub_versions = {}   # productId -> subscriptionVersion resource
+    group_versions = []  # subscriptionGroupVersion resources
     groups, _, _ = c.get_all(f"/v1/apps/{app_id}/subscriptionGroups", params={"limit": 50})
     for g in groups:
         subs, _, _ = c.get_all(f"/v1/subscriptionGroups/{g['id']}/subscriptions",
                                params={"limit": 50})
         for s in subs:
             subs_by_pid[s["attributes"].get("productId")] = s
+        gvers, gst, graw = c.get_all(f"/v1/subscriptionGroups/{g['id']}/versions",
+                                     params={"limit": 50})
+        if gst >= 300:
+            report_errors("GET subscriptionGroup versions", gst, graw)
+        for gv in gvers:
+            print(f"groupVersion id={gv['id']} state={gv['attributes'].get('state')}")
+            group_versions.append(gv)
     for pid in SUB_PRODUCT_IDS:
         s = subs_by_pid.get(pid)
         if s is None:
             print(f"RESULT: FAILED subscription not found: {pid}")
             return 1
         print(f"sub {pid} id={s['id']} state(before)={s['attributes'].get('state')}")
+        svers, sst, sraw = c.get_all(f"/v1/subscriptions/{s['id']}/versions",
+                                     params={"limit": 50})
+        if sst >= 300:
+            report_errors(f"GET subscription versions {pid}", sst, sraw)
+            return 1
+        for sv in svers:
+            print(f"  subscriptionVersion id={sv['id']} state={sv['attributes'].get('state')}")
+        ev = editable_version_of(svers)
+        if ev is None:
+            print(f"RESULT: FAILED no versions for subscription {pid}")
+            return 1
+        sub_versions[pid] = ev
 
     # ---- find or create review submission ----
     subs_list, st, raw_s = c.get_all(f"/v1/apps/{app_id}/reviewSubmissions",
@@ -240,7 +308,11 @@ def main():
 
     wanted = [("appStoreVersions", vid, "appStoreVersion")]
     for pid in SUB_PRODUCT_IDS:
-        wanted.append(("subscriptions", subs_by_pid[pid]["id"], "subscription"))
+        sv = sub_versions[pid]
+        wanted.append(("subscriptionVersions", sv["id"], "subscriptionVersion"))
+    for gv in group_versions:
+        if gv["attributes"].get("state") == "PREPARE_FOR_SUBMISSION":
+            wanted.append(("subscriptionGroupVersions", gv["id"], "subscriptionGroupVersion"))
     for rtype, rid, relkey in wanted:
         if (rtype, rid) in have:
             print(f"item already present: {rtype} {rid}")
@@ -280,13 +352,13 @@ def main():
         report_errors("VERIFY reviewSubmission", st, chk)
     st, vchk = c.request("GET", f"/v1/appStoreVersions/{vid}", params={"include": "build"})
     if st == 200 and vchk.get("data"):
-        va = vchk["data"]["attributes"]
+        va2 = vchk["data"]["attributes"]
         brel2 = ((vchk["data"].get("relationships") or {}).get("build") or {}).get("data") or {}
         bver2 = None
         for inc in vchk.get("included", []):
             if inc["type"] == "builds" and inc["id"] == brel2.get("id"):
                 bver2 = inc["attributes"].get("version")
-        print(f"VERIFY version: state={va.get('appStoreState')} attachedBuild={bver2}")
+        print(f"VERIFY version: state={va2.get('appStoreState')} attachedBuild={bver2}")
     else:
         report_errors("VERIFY version", st, vchk)
     for pid in SUB_PRODUCT_IDS:
@@ -296,6 +368,12 @@ def main():
             print(f"VERIFY sub {pid}: state={schk['data']['attributes'].get('state')}")
         else:
             report_errors(f"VERIFY sub {pid}", st, schk)
+        svid = sub_versions[pid]["id"]
+        st, svchk = c.request("GET", f"/v1/subscriptionVersions/{svid}")
+        if st == 200 and svchk.get("data"):
+            print(f"VERIFY subscriptionVersion {pid}: state={svchk['data']['attributes'].get('state')}")
+        else:
+            report_errors(f"VERIFY subscriptionVersion {pid}", st, svchk)
 
     print("---- SUMMARY ----")
     if failures:
