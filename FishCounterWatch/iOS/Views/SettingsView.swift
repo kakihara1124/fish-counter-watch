@@ -398,7 +398,7 @@ struct SettingsView: View {
         } header: {
             Text("プラン").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         } footer: {
-            Text("全員プロでスタートし、最初の1ヶ月はプロ機能を無料で使えます（課金登録は不要です）。1ヶ月後にプランを選ぶまでは課金されません。購入したプランは期間終了の24時間前までに解約しない限り自動更新され、Apple IDに課金されます。解約・変更は「サブスクリプションを管理」からいつでもできます。")
+            Text("全員プロでスタートし、最初の1ヶ月はプロ機能を無料で使えます（課金登録は不要です）。1ヶ月後にプランを選ぶまでは課金されません。購入したプランは期間終了の24時間前までに解約しない限り自動更新され、Apple IDに課金されます。プランの変更は解約不要で、上の各プランのボタンからそのまま切り替えられます（アップグレードはすぐに、ダウングレードは次回更新日から反映されます）。解約は「サブスクリプションを管理」からいつでもできます。")
                 .foregroundStyle(PhonePalette.textSub)
         }
     }
@@ -435,7 +435,13 @@ struct SettingsView: View {
     private func planProductRow(plan: SubscriptionPlan, name: String, fallbackPrice: String, detail: String) -> some View {
         let subs = model.subscriptions
         let product = subs.product(for: plan)
-        let isCurrent = subs.state.source == .purchase && subs.state.plan == plan
+        // 行表示は購入済みプラン（purchasedPlan）を正とする。有効プランは
+        // 初月解放中は購入と食い違う（解放中にスタンダードを購入すると
+        // 有効プランはプロのまま）ため、state だけで判定すると購入済みの
+        // 行に「購入する」ボタンが出てしまう。
+        let purchasedPlan = subs.purchasedPlan
+        let isPurchased = purchasedPlan == plan
+        let isEffective = subs.state.plan == plan
         HStack(alignment: .center, spacing: 10) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(name)
@@ -450,16 +456,27 @@ struct SettingsView: View {
                 Text(product?.displayPrice ?? fallbackPrice)
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PhonePalette.text)
-                if isCurrent {
-                    Text("利用中")
+                if isPurchased {
+                    // 購入済みプランの行。有効プランと一致すれば「利用中」、
+                    // 解放中で有効プランが上位の間は「購入済み」。
+                    Text(isEffective ? "利用中" : "購入済み")
                         .font(.system(size: 12, weight: .semibold))
                         .foregroundStyle(PhonePalette.textSub)
                 } else if let product {
-                    Button(subs.state.source == .purchase ? "変更する" : "購入する") {
+                    Button(purchasedPlan != nil ? "変更する" : "購入する") {
                         Task { await subs.purchase(product) }
                     }
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(PhonePalette.accent)
+                    if let purchasedPlan {
+                        // 切替タイミングの補足（Apple の実挙動:
+                        // アップグレードは即時、ダウングレードは次回更新日）。
+                        Text(plan.rank > purchasedPlan.rank
+                             ? "すぐに切り替わります"
+                             : "次回更新日から切り替わります")
+                            .font(.system(size: 11))
+                            .foregroundStyle(PhonePalette.textSub)
+                    }
                 }
             }
         }

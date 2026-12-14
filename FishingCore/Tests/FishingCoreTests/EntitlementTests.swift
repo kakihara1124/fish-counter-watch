@@ -161,6 +161,86 @@ final class EntitlementTests: XCTestCase {
         XCTAssertNil(SubscriptionProductID.plan(for: "com.kakihara1124.fishcounterwatch.pro.monthly"))
     }
 
+    // MARK: - プラン変更の種別判定
+
+    func testPlanChangeKindNewPurchaseWhenNothingPurchased() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: nil, to: .standard), .newPurchase)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: nil, to: .pro), .newPurchase)
+    }
+
+    func testPlanChangeKindNewPurchaseFromFree() {
+        // フリーは「購入済みプランなし」と同義なので新規購入。
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .free, to: .standard), .newPurchase)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .free, to: .pro), .newPurchase)
+    }
+
+    func testPlanChangeKindUpgrade() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .standard, to: .pro), .upgrade)
+    }
+
+    func testPlanChangeKindDowngrade() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .pro, to: .standard), .downgrade)
+    }
+
+    func testPlanChangeKindSamePlan() {
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .standard, to: .standard), .samePlan)
+        XCTAssertEqual(
+            EntitlementService.planChangeKind(from: .pro, to: .pro), .samePlan)
+    }
+
+    // MARK: - 購入成功時の案内文
+
+    func testPurchaseNoticeNewPurchase() {
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(kind: .newPurchase, targetPlan: .standard),
+            "スタンダードを開始しました")
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(kind: .newPurchase, targetPlan: .pro),
+            "プロを開始しました")
+    }
+
+    func testPurchaseNoticeUpgrade() {
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(kind: .upgrade, targetPlan: .pro),
+            "プロに変更しました。すぐに切り替わります。旧プランの未経過分は日割りで調整されます。")
+    }
+
+    func testPurchaseNoticeDowngrade() {
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(kind: .downgrade, targetPlan: .standard),
+            "次回更新日からスタンダードに切り替わります。それまでは現在のプランのまま使えます")
+    }
+
+    func testPurchaseNoticeSamePlan() {
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(kind: .samePlan, targetPlan: .pro),
+            "すでにプロをご利用中です")
+    }
+
+    func testPurchaseNoticeNewPurchaseStandardDuringIntroUnlock() {
+        // 初月解放中にスタンダードを買った場合、有効プランは解放終了まで
+        // プロのままである旨を補足する。
+        let notice = EntitlementService.purchaseNotice(
+            kind: .newPurchase, targetPlan: .standard, duringIntroUnlock: true)
+        XCTAssertTrue(notice.hasPrefix("スタンダードを開始しました"))
+        XCTAssertTrue(notice.contains("初月解放期間が終わるまでプロが続き"))
+    }
+
+    func testPurchaseNoticeNewPurchaseProDuringIntroUnlockHasNoStandardNote() {
+        // 解放中にプロを買った場合は購入由来でプロがそのまま続くため補足なし。
+        XCTAssertEqual(
+            EntitlementService.purchaseNotice(
+                kind: .newPurchase, targetPlan: .pro, duringIntroUnlock: true),
+            "プロを開始しました")
+    }
+
     // MARK: - EntitlementState の配信往復
 
     func testEntitlementStateRoundTrip() throws {
