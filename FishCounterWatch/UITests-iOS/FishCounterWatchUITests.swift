@@ -92,18 +92,19 @@ final class FishCounterWatchUITests: XCTestCase {
                        "釣行詳細に「新規入力」が残っています")
         // 項目30: この釣行（東京湾）は場所が設定済みのため、入力欄ではなく
         // 設定済みの場所名が明示され、「変更する」から入力欄に戻れること。
-        // 場所セクションは画面下寄りにあるため、少しスクロールしてから探す。
+        // 場所セクションは画面下寄りにあるため、「変更する」が階層に
+        // 現れるまでスクロールする（「東京湾」の静的テキストは上部の
+        // 共有カードにも出るため、それをスクロールの目安にすると
+        // セクションへ届く前に止まってしまう。項目33で堅牢化）。
+        let changeButton = app.buttons["変更する"]
+        scrollUntilExists(app, changeButton)
+        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
+                      "場所の「変更する」ボタンがありません")
         let assignedName = app.staticTexts.matching(
             NSPredicate(format: "label == %@", "東京湾")
         ).firstMatch
-        for _ in 0..<3 where !assignedName.exists {
-            app.swipeUp()
-        }
-        XCTAssertTrue(assignedName.waitForExistence(timeout: 10),
+        XCTAssertTrue(assignedName.exists,
                       "設定済みの場所名が表示されていません")
-        let changeButton = app.buttons["変更する"]
-        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
-                      "場所の「変更する」ボタンがありません")
         changeButton.tap()
         let placeField = app.textFields.matching(
             NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
@@ -111,6 +112,30 @@ final class FishCounterWatchUITests: XCTestCase {
         ).firstMatch
         XCTAssertTrue(placeField.waitForExistence(timeout: 10),
                       "変更するを押しても場所名の入力欄が出ません")
+        // 項目33: 編集中は入力欄と同じ行に「保存」と「キャンセル」が
+        // 並ぶこと（マスタ画面の作法）。「キャンセル」で入力を破棄して
+        // 設定済み表示に戻れること（やっぱりやめる）。
+        XCTAssertTrue(app.buttons["保存"].waitForExistence(timeout: 10),
+                      "編集中に「保存」が表示されません")
+        let cancelButton = app.buttons["キャンセル"]
+        XCTAssertTrue(cancelButton.waitForExistence(timeout: 10),
+                      "編集中に「キャンセル」が表示されません")
+        takeScreenshot(app, name: "ios-25-place-editing")
+        // 入力を実際に変えてからキャンセルし、変更が破棄されて元の
+        // 名前に戻ることまで確かめる（レビュー中-1: 無変更キャンセルでは
+        // 破棄処理が無検証になるため）。
+        placeField.tap()
+        placeField.typeText("X")
+        cancelButton.tap()
+        XCTAssertTrue(app.buttons["変更する"].waitForExistence(timeout: 10),
+                      "キャンセルしても設定済み表示に戻りません")
+        XCTAssertFalse(placeField.exists,
+                       "キャンセル後も場所名の入力欄が残っています")
+        let restoredName = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "東京湾")
+        ).firstMatch
+        XCTAssertTrue(restoredName.waitForExistence(timeout: 10),
+                      "キャンセル後に元の場所名（東京湾）に戻っていません")
         takeScreenshot(app, name: "ios-03-history-detail")
     }
 
@@ -427,7 +452,13 @@ final class FishCounterWatchUITests: XCTestCase {
         placeField.tap()
         placeField.typeText("Jaws")
 
-        let setButton = app.buttons["設定"]
+        // 「設定」はタブバーのタブにもあるため、リスト内のボタンに
+        // 絞って探す（素の app.buttons では複数マッチしてタップできない。
+        // 項目33で堅牢化）。
+        let setButtonInTable = app.tables.buttons["設定"].firstMatch
+        let setButton = setButtonInTable.exists
+            ? setButtonInTable
+            : app.collectionViews.buttons["設定"].firstMatch
         XCTAssertTrue(setButton.waitForExistence(timeout: 10), "設定ボタンが見つかりません")
         setButton.tap()
 
@@ -442,23 +473,80 @@ final class FishCounterWatchUITests: XCTestCase {
         takeScreenshot(app, name: "ios-24-place-set")
     }
 
-    /// 項目34（項目31の拡大表示への追加要望、2026-12-14）: タイドグラフの拡大表示で、ピンチで
-    /// 時間軸を拡大・縮小できること。拡大前後のスクリーンショットを残し、
-    /// 表示幅が変わったことは目視確認で担保する（ピンチの成否そのものは
-    /// シミュレータのジェスチャ再現に依存するため、ここでは拡大表示が
-    /// 開けることと、ピンチ操作でアプリが落ちないことを固定する）。
-    func test14TideZoomPinchScreenshot() {
+    /// 項目33 の回帰テスト: 設定済みの場所名を「変更する」から書き換えて
+    /// 「保存」すると、新しい名前の設定済み表示になること。最後に種データ
+    /// の名前（東京湾）へ戻し、他のテストへ影響を残さない。
+    func test14ChangePlaceNameInDetail() {
+        let app = launchSeeded()
+        openDetail(app, cellLabel: "東京湾")
+
+        renamePlace(app, from: "東京湾", to: "相模湾")
+        let newName = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "相模湾")
+        ).firstMatch
+        XCTAssertTrue(newName.waitForExistence(timeout: 10),
+                      "変更した場所名が表示されません")
+        takeScreenshot(app, name: "ios-26-place-changed")
+
+        // 種データを元に戻す。
+        renamePlace(app, from: "相模湾", to: "東京湾")
+        let restored = app.staticTexts.matching(
+            NSPredicate(format: "label == %@", "東京湾")
+        ).firstMatch
+        XCTAssertTrue(restored.waitForExistence(timeout: 10),
+                      "場所名を東京湾へ戻せませんでした")
+    }
+
+    /// 設定済みの場所名を「変更する」→ 全文を書き換え →「保存」で
+    /// 変更する一連の操作（test14 用）。
+    private func renamePlace(_ app: XCUIApplication, from current: String, to newName: String) {
+        let changeButton = app.buttons["変更する"]
+        scrollUntilExists(app, changeButton)
+        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
+                      "「変更する」が見つかりません")
+        changeButton.tap()
+
+        let placeField = app.textFields.matching(
+            NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
+                        current, "場所名")
+        ).firstMatch
+        XCTAssertTrue(placeField.waitForExistence(timeout: 10),
+                      "場所名の入力欄が出ません")
+        placeField.tap()
+        // 全選択してから入力し、選択範囲ごと新しい名前へ置き換える
+        // （レビュー中-2: delete キーの連打回数を文字数に依存させない）。
+        placeField.tap(withNumberOfTaps: 3, numberOfTouches: 1)
+        placeField.typeText(newName)
+
+        let saveButton = app.buttons["保存"]
+        XCTAssertTrue(saveButton.waitForExistence(timeout: 10),
+                      "「保存」が見つかりません")
+        saveButton.tap()
+    }
+
+    /// 項目34（項目31の拡大表示への追加要望、2026-12-14）: タイドグラフの
+    /// 拡大表示で、ピンチで時間軸を拡大・縮小できること。拡大前後の
+    /// スクリーンショットを残し、表示幅が変わったことは目視確認で担保する
+    /// （ピンチの成否そのものはシミュレータのジェスチャ再現に依存するため、
+    /// ここでは拡大表示が開けることと、ピンチ操作でアプリが落ちないことを
+    /// 固定する）。
+    ///
+    /// スクロールは通常の swipeUp だと詳細ページの途中セクションを
+    /// 飛び越えて要素が階層に現れないことがある（項目33で test03/test13
+    /// にも同種の既存フレークが確認された）ため、小刻みなドラッグで
+    /// 少しずつ送りながら探す。
+    func test15TideZoomPinchScreenshot() {
         let app = launchSeeded()
         openDetail(app, cellLabel: "東京湾")
 
         // 潮汐グラフセクションまで送り、潮データの取得を待つ。
         let tideHeader = app.staticTexts["潮汐グラフ"]
-        scrollUntilExists(app, tideHeader, maxSwipes: 12)
+        scrollGentlyUntilExists(app, tideHeader)
         XCTAssertTrue(tideHeader.waitForExistence(timeout: 10), "潮汐グラフの見出しが見つかりません")
         Thread.sleep(forTimeInterval: 3)
 
         let expandButton = app.buttons["グラフを拡大"]
-        scrollUntilExists(app, expandButton, maxSwipes: 4)
+        scrollGentlyUntilExists(app, expandButton, maxAttempts: 8)
         guard expandButton.waitForExistence(timeout: 10) else {
             // 潮データが取得できない環境では拡大ボタン自体が出ない。
             // その場合は画面の成立だけ確認して終える（StoreScreenshotTests
@@ -483,5 +571,20 @@ final class FishCounterWatchUITests: XCTestCase {
         target.pinch(withScale: 0.4, velocity: 1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
+    }
+
+    /// 小刻みなドラッグで少しずつスクロールしながら要素を探す
+    /// （test15 用。通常の swipeUp は1回の移動量が大きく、詳細ページの
+    /// 途中セクションを飛び越えてしまうことがあるため）。
+    private func scrollGentlyUntilExists(
+        _ app: XCUIApplication, _ element: XCUIElement, maxAttempts: Int = 24
+    ) {
+        let start = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
+        let end = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+        for _ in 0..<maxAttempts where !element.exists {
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
     }
 }

@@ -98,19 +98,59 @@ final class SubscriptionManager {
         products.first { SubscriptionProductID.plan(for: $0.id) == plan }
     }
 
+    /// 購入済みのプランそのもの（有効プランとは別）。
+    ///
+    /// max方式では初月解放中にスタンダードを購入すると有効プランは
+    /// プロ（由来 introUnlock）になるため、`state` からは購入済み
+    /// プランが分からない。プラン画面の行表示（購入済み／変更する）は
+    /// こちらを正とする。
+    var purchasedPlan: SubscriptionPlan? {
+        lastPurchased.flatMap { SubscriptionProductID.plan(for: $0.productID) }
+    }
+
     // MARK: - 購入・復元・管理
 
     /// 購入する。成功したら購入状態を読み直して即時反映する（§5.4）。
+    ///
+    /// 成功時は種別（新規購入／アップグレード／ダウングレード）に応じた
+    /// notice を必ず出す。特にダウングレードは次回更新時まで有効プランが
+    /// 変わらず画面が無変化になるため、案内がないと切り替わったか
+    /// 分からない（プラン切り替えUX修正）。
+    ///
+    /// ただし成功 notice は取引が `.verified` のときだけ出す。`.unverified`
+    /// では entitlement が更新されないため、成功と誤認させない文言にする
+    /// （レビュー中1対応）。
     func purchase(_ product: Product) async {
         notice = nil
+        // 種別判定は購入「前」の購入済みプランで行う。購入後の読み直しでは
+        // ダウングレード時に旧プランのまま返るため、対象プランは商品から取る。
+        let previousPurchasedPlan = purchasedPlan
+        let targetPlan = SubscriptionProductID.plan(for: product.id)
+        // 初月解放中かどうかは購入「前」の状態で取る（購入後の読み直しでは
+        // 由来が変わりうるため）。解放中スタンダード購入時の補足文に使う。
+        let wasIntroUnlock = state.source == .introUnlock
         do {
             let result = try await product.purchase()
             switch result {
             case .success(let verification):
-                if case .verified(let transaction) = verification {
+                switch verification {
+                case .verified(let transaction):
                     await transaction.finish()
+                    await refreshEntitlements()
+                    if let targetPlan {
+                        notice = EntitlementService.purchaseNotice(
+                            kind: EntitlementService.planChangeKind(
+                                from: previousPurchasedPlan, to: targetPlan),
+                            targetPlan: targetPlan,
+                            duringIntroUnlock: wasIntroUnlock)
+                    }
+                case .unverified:
+                    // 検証できていない取引は entitlement に数えられない
+                    // （refreshEntitlements は verified のみ対象）ため、
+                    // 成功文は出さず、確認できなかった旨だけを伝える。
+                    await refreshEntitlements()
+                    notice = "購入の確認ができませんでした。反映されていない場合は、しばらくしてから「購入を復元」でもう一度お試しください。"
                 }
-                await refreshEntitlements()
             case .userCancelled:
                 break
             case .pending:
@@ -122,6 +162,9 @@ final class SubscriptionManager {
             notice = "購入を完了できませんでした。通信環境を確認してもう一度お試しください。"
         }
     }
+
+    // 購入成功時の案内文は FishingCore の `EntitlementService.purchaseNotice`
+    // （純関数・テスト対象）に一元化している。
 
     /// 購入の復元（審査必須の導線。§5.4）。`AppStore.sync()` 後に読み直す。
     ///
@@ -150,7 +193,8 @@ final class SubscriptionManager {
         }
     }
 
-    /// App Store のサブスクリプション管理画面を開く（解約・プラン変更の導線）。
+    /// App Store のサブスクリプション管理画面を開く（解約の導線。
+    /// プラン変更はプラン画面の各プランのボタンから直接行う）。
     ///
     /// 開けない環境（商品未登録・購入履歴なし・シーン取得失敗など）では
     /// エラーを握り潰さず、開けなかった旨と App Store アプリ側の代替
