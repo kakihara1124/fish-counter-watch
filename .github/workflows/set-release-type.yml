@@ -1,0 +1,46 @@
+name: Set release type to automatic
+
+# 手動実行専用。バージョン1.0 の releaseType を確認し、
+# AFTER_APPROVAL（審査通過後に自動公開）でなければ設定して検証する。
+# 根拠: アカウント所有者が「公開は自動でいい」と決定（2026-12-14）。
+# 冪等: 既に AFTER_APPROVAL なら何も変更しない。
+on:
+  workflow_dispatch:
+
+jobs:
+  set-release-type:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Check and set release type
+        run: python3 scripts/asc_release_type.py
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
