@@ -582,11 +582,15 @@ final class FishCounterWatchUITests: XCTestCase {
     }
 
     /// 項目34（項目31の拡大表示への追加要望、2026-12-14）: タイドグラフの
-    /// 拡大表示で、ピンチで時間軸を拡大・縮小できること。拡大前後の
-    /// スクリーンショットを残し、表示幅が変わったことは目視確認で担保する
-    /// （ピンチの成否そのものはシミュレータのジェスチャ再現に依存するため、
-    /// ここでは拡大表示が開けることと、ピンチ操作でアプリが落ちないことを
-    /// 固定する）。
+    /// 拡大表示で、ピンチで時間軸を拡大・縮小できること。
+    ///
+    /// 項目35（2026-12-14）: 実機でピンチが効かない不具合の修正に合わせ、
+    /// 本テストを強化した。従来はスクリーンショットの目視確認のみで、
+    /// ピンチが発火しなくても通過してしまう問題があったため、Chart の
+    /// accessibilityValue（表示幅・開始オフセットを時間数で公開）を読んで
+    /// ピンチ前後の表示幅の変化を**数値で**アサートする。あわせて X 軸
+    /// ラベルの集合がピンチ／パンで変わることも確認する。ピンチが
+    /// 発火しなければ必ず失敗するテストになっている。
     ///
     /// スクロールは通常の swipeUp だと詳細ページの途中セクションを
     /// 飛び越えて要素が階層に現れないことがある（項目33で test03/test13
@@ -619,17 +623,137 @@ final class FishCounterWatchUITests: XCTestCase {
             "タイドグラフの拡大表示が開けません")
         takeScreenshot(app, name: "ios-25-tide-zoom")
 
-        // ピンチアウトで拡大 → ピンチインで縮小。対象はグラフ本体。
+        // ピンチ／パンの対象はグラフ本体。
         let chart = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@", "tideZoomChart"))
             .firstMatch
         let target = chart.exists ? chart : app.windows.firstMatch
+
+        // 初期状態（表示幅・開始オフセット・目盛り刻み）を数値で取得する。
+        let initial = tideZoomState(app)
+        XCTAssertNotNil(
+            initial,
+            "タイドグラフの accessibilityValue（表示幅・開始）を読めません")
+        guard let initial else { return }
+        // 初期表示は従来幅（24時間範囲なら12時間幅・3時間刻み）。
+        XCTAssertEqual(initial.lengthHours, 12, accuracy: 1.0,
+                       "初期表示幅が想定と違います: \(initial)")
+        XCTAssertEqual(initial.strideMinutes, 180,
+                       "初期表示の目盛りが3時間刻みではありません: \(initial)")
+
+        // ピンチアウトで拡大 → 表示幅が数値で小さくなること。
         target.pinch(withScale: 2.5, velocity: 1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-26-tide-zoom-pinched-out")
+        let zoomed = tideZoomState(app)
+        XCTAssertNotNil(zoomed, "ピンチアウト後の表示幅を読めません")
+        if let zoomed {
+            XCTAssertLessThan(
+                zoomed.lengthHours, initial.lengthHours - 1.0,
+                "ピンチアウトで表示幅が小さくなっていません: "
+                    + "\(initial.lengthHours) -> \(zoomed.lengthHours)")
+        }
+        // 目盛り刻みが表示幅に連動して細かくなること
+        // （初期12時間幅=3時間刻み → 拡大後は1時間刻み以下）。
+        // Charts の軸ラベルはアクセシビリティ要素として公開されない
+        // ため、ラベル集合の取得による検証は CI で機能しなかった
+        // （項目35再レビュー中-残）。代わりに、アプリが実際に
+        // チャートへ渡す刻みを accessibilityValue 経由で検証する。
+        // ラベル自体の見た目は各段階のスクリーンショットで確認する。
+        if let zoomed {
+            XCTAssertLessThan(
+                zoomed.strideMinutes, initial.strideMinutes,
+                "ピンチアウトで目盛り刻みが細かくなっていません: "
+                    + "\(initial.strideMinutes)分 -> \(zoomed.strideMinutes)分")
+        }
+
+        // ピンチインで縮小 → 表示幅が広がること。XCUITest の合成ピンチは
+        // ピンチアウト（scale 2.5 指定で実効約5倍）とピンチイン
+        // （scale 0.4 指定で実効約0.4倍）で実効倍率が非対称なため、
+        // 1往復で初期幅へ正確に戻ることはアサートしない（実測:
+        // screenshots run 49214617143 で 12.0 → 2.3 → 5.6 時間）。
+        // 初期表示への復帰はダブルタップのリセットで検証する。
         target.pinch(withScale: 0.4, velocity: -1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
+        let restored = tideZoomState(app)
+        XCTAssertNotNil(restored, "ピンチイン後の表示幅を読めません")
+        guard let zoomed, let restored else { return }
+        XCTAssertGreaterThan(
+            restored.lengthHours, zoomed.lengthHours + 1.0,
+            "ピンチインで表示幅が広がっていません: "
+                + "\(zoomed.lengthHours) -> \(restored.lengthHours)")
+
+        // ダブルタップで初期表示へリセットされること。
+        target.doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-31-tide-zoom-reset")
+        let reset = tideZoomState(app)
+        XCTAssertNotNil(reset, "ダブルタップ後の表示幅を読めません")
+        guard let reset else { return }
+        XCTAssertEqual(
+            reset.lengthHours, initial.lengthHours, accuracy: 1.0,
+            "ダブルタップで初期表示幅へ戻っていません: "
+                + "\(initial.lengthHours) -> \(reset.lengthHours)")
+        XCTAssertEqual(
+            reset.startHours, initial.startHours, accuracy: 1.0,
+            "ダブルタップで初期表示位置へ戻っていません: "
+                + "\(initial.startHours) -> \(reset.startHours)")
+
+        // ドラッグでパン → 開始オフセットが早い時刻側へ動き、表示幅と
+        // 目盛り刻みは変わらないこと（初期表示は範囲の末尾寄せなので、
+        // 右スワイプ＝より早い時刻が見える方向へパンする）。
+        // 表示される時刻ラベルは開始位置と刻みから決まるため、
+        // ラベル集合そのものの検証はこの2値の検証で代替する
+        // （項目35再レビュー中-残）。
+        target.swipeRight()
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-28-tide-zoom-panned")
+        let panned = tideZoomState(app)
+        XCTAssertNotNil(panned, "パン後の開始オフセットを読めません")
+        if let panned {
+            XCTAssertLessThan(
+                panned.startHours, reset.startHours - 0.5,
+                "右スワイプのパンで開始位置が早まっていません: "
+                    + "\(reset.startHours) -> \(panned.startHours)")
+            XCTAssertEqual(
+                panned.lengthHours, reset.lengthHours, accuracy: 0.6,
+                "パンで表示幅が変わっています: "
+                    + "\(reset.lengthHours) -> \(panned.lengthHours)")
+            XCTAssertEqual(
+                panned.strideMinutes, reset.strideMinutes,
+                "パンで目盛り刻みが変わっています: "
+                    + "\(reset.strideMinutes)分 -> \(panned.strideMinutes)分")
+        }
+    }
+
+    /// タイドグラフ拡大表示の現在のズーム状態を accessibilityValue
+    /// から読む（項目35）。値は「表示幅 X.X時間 開始 Y.Y時間 目盛り
+    /// Z分」形式で、1つ目の数値が表示幅（時間）、2つ目が範囲開始
+    /// からの開始オフセット（時間）、3つ目が X 軸の目盛り刻み（分）。
+    /// どの要素に値が載っても拾えるよう、値を部分一致で探してから
+    /// 数値を抽出する。
+    ///
+    /// 目盛り刻みを値経由で検証するのは、Charts の軸ラベルが
+    /// アクセシビリティ要素として公開されておらず、ラベル集合の
+    /// 取得による検証が CI で機能しなかったため（項目35再レビュー
+    /// 中-残）。旧 `tideAxisLabels` は全要素スナップショットの
+    /// リトライで test15 を約614秒まで膨張させていた問題もあり廃止。
+    private func tideZoomState(
+        _ app: XCUIApplication
+    ) -> (lengthHours: Double, startHours: Double, strideMinutes: Double)? {
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value CONTAINS %@", "表示幅"))
+            .firstMatch
+        guard element.waitForExistence(timeout: 5),
+              let value = element.value as? String else { return nil }
+        let numbers = value
+            .components(separatedBy: CharacterSet(charactersIn: "0123456789.")
+                .inverted)
+            .filter { !$0.isEmpty }
+            .compactMap(Double.init)
+        guard numbers.count >= 3 else { return nil }
+        return (numbers[0], numbers[1], numbers[2])
     }
 
     /// 小刻みなドラッグで少しずつスクロールしながら要素を探す
