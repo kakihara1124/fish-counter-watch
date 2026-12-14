@@ -92,18 +92,19 @@ final class FishCounterWatchUITests: XCTestCase {
                        "釣行詳細に「新規入力」が残っています")
         // 項目30: この釣行（東京湾）は場所が設定済みのため、入力欄ではなく
         // 設定済みの場所名が明示され、「変更する」から入力欄に戻れること。
-        // 場所セクションは画面下寄りにあるため、少しスクロールしてから探す。
+        // 場所セクションは画面下寄りにあるため、「変更する」が階層に
+        // 現れるまでスクロールする（「東京湾」の静的テキストは上部の
+        // 共有カードにも出るため、それをスクロールの目安にすると
+        // セクションへ届く前に止まってしまう。項目33で堅牢化）。
+        let changeButton = app.buttons["変更する"]
+        scrollUntilExists(app, changeButton)
+        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
+                      "場所の「変更する」ボタンがありません")
         let assignedName = app.staticTexts.matching(
             NSPredicate(format: "label == %@", "東京湾")
         ).firstMatch
-        for _ in 0..<3 where !assignedName.exists {
-            app.swipeUp()
-        }
-        XCTAssertTrue(assignedName.waitForExistence(timeout: 10),
+        XCTAssertTrue(assignedName.exists,
                       "設定済みの場所名が表示されていません")
-        let changeButton = app.buttons["変更する"]
-        XCTAssertTrue(changeButton.waitForExistence(timeout: 10),
-                      "場所の「変更する」ボタンがありません")
         changeButton.tap()
         let placeField = app.textFields.matching(
             NSPredicate(format: "value CONTAINS %@ OR placeholderValue CONTAINS %@",
@@ -451,7 +452,13 @@ final class FishCounterWatchUITests: XCTestCase {
         placeField.tap()
         placeField.typeText("Jaws")
 
-        let setButton = app.buttons["設定"]
+        // 「設定」はタブバーのタブにもあるため、リスト内のボタンに
+        // 絞って探す（素の app.buttons では複数マッチしてタップできない。
+        // 項目33で堅牢化）。
+        let setButtonInTable = app.tables.buttons["設定"].firstMatch
+        let setButton = setButtonInTable.exists
+            ? setButtonInTable
+            : app.collectionViews.buttons["設定"].firstMatch
         XCTAssertTrue(setButton.waitForExistence(timeout: 10), "設定ボタンが見つかりません")
         setButton.tap()
 
