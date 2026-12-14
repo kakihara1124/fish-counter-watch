@@ -629,16 +629,17 @@ final class FishCounterWatchUITests: XCTestCase {
             .firstMatch
         let target = chart.exists ? chart : app.windows.firstMatch
 
-        // 初期状態（表示幅・開始オフセット・軸ラベル）を数値で取得する。
+        // 初期状態（表示幅・開始オフセット・目盛り刻み）を数値で取得する。
         let initial = tideZoomState(app)
         XCTAssertNotNil(
             initial,
             "タイドグラフの accessibilityValue（表示幅・開始）を読めません")
-        let initialLabels = tideAxisLabels(app)
         guard let initial else { return }
         // 初期表示は従来幅（24時間範囲なら12時間幅・3時間刻み）。
         XCTAssertEqual(initial.lengthHours, 12, accuracy: 1.0,
                        "初期表示幅が想定と違います: \(initial)")
+        XCTAssertEqual(initial.strideMinutes, 180,
+                       "初期表示の目盛りが3時間刻みではありません: \(initial)")
 
         // ピンチアウトで拡大 → 表示幅が数値で小さくなること。
         target.pinch(withScale: 2.5, velocity: 1.0)
@@ -652,19 +653,19 @@ final class FishCounterWatchUITests: XCTestCase {
                 "ピンチアウトで表示幅が小さくなっていません: "
                     + "\(initial.lengthHours) -> \(zoomed.lengthHours)")
         }
-        let zoomedLabels = tideAxisLabels(app)
-        // 軸ラベルが取得できない場合は無言でスキップせず失敗にする
-        // （項目35レビュー小-4）。
-        XCTAssertFalse(
-            initialLabels.isEmpty,
-            "初期表示の X 軸ラベルを取得できませんでした")
-        XCTAssertFalse(
-            zoomedLabels.isEmpty,
-            "ピンチアウト後の X 軸ラベルを取得できませんでした")
-        // 初期12時間幅=3時間刻み → 拡大後（約4.8時間幅）=1時間刻み。
-        XCTAssertNotEqual(
-            zoomedLabels, initialLabels,
-            "ピンチアウトで X 軸ラベルの集合が変わっていません")
+        // 目盛り刻みが表示幅に連動して細かくなること
+        // （初期12時間幅=3時間刻み → 拡大後は1時間刻み以下）。
+        // Charts の軸ラベルはアクセシビリティ要素として公開されない
+        // ため、ラベル集合の取得による検証は CI で機能しなかった
+        // （項目35再レビュー中-残）。代わりに、アプリが実際に
+        // チャートへ渡す刻みを accessibilityValue 経由で検証する。
+        // ラベル自体の見た目は各段階のスクリーンショットで確認する。
+        if let zoomed {
+            XCTAssertLessThan(
+                zoomed.strideMinutes, initial.strideMinutes,
+                "ピンチアウトで目盛り刻みが細かくなっていません: "
+                    + "\(initial.strideMinutes)分 -> \(zoomed.strideMinutes)分")
+        }
 
         // ピンチインで縮小 → 表示幅が広がること。XCUITest の合成ピンチは
         // ピンチアウト（scale 2.5 指定で実効約5倍）とピンチイン
@@ -699,10 +700,12 @@ final class FishCounterWatchUITests: XCTestCase {
             "ダブルタップで初期表示位置へ戻っていません: "
                 + "\(initial.startHours) -> \(reset.startHours)")
 
-        // ドラッグでパン → 開始オフセットが早い時刻側へ動き、表示される
-        // 時刻ラベルの集合が変わること（初期表示は範囲の末尾寄せなので、
+        // ドラッグでパン → 開始オフセットが早い時刻側へ動き、表示幅と
+        // 目盛り刻みは変わらないこと（初期表示は範囲の末尾寄せなので、
         // 右スワイプ＝より早い時刻が見える方向へパンする）。
-        let labelsBeforePan = tideAxisLabels(app)
+        // 表示される時刻ラベルは開始位置と刻みから決まるため、
+        // ラベル集合そのものの検証はこの2値の検証で代替する
+        // （項目35再レビュー中-残）。
         target.swipeRight()
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-28-tide-zoom-panned")
@@ -717,29 +720,28 @@ final class FishCounterWatchUITests: XCTestCase {
                 panned.lengthHours, reset.lengthHours, accuracy: 0.6,
                 "パンで表示幅が変わっています: "
                     + "\(reset.lengthHours) -> \(panned.lengthHours)")
+            XCTAssertEqual(
+                panned.strideMinutes, reset.strideMinutes,
+                "パンで目盛り刻みが変わっています: "
+                    + "\(reset.strideMinutes)分 -> \(panned.strideMinutes)分")
         }
-        let labelsAfterPan = tideAxisLabels(app)
-        // 軸ラベルが取得できない場合は無言でスキップせず失敗にする
-        // （項目35レビュー小-4）。
-        XCTAssertFalse(
-            labelsBeforePan.isEmpty,
-            "パン前の X 軸ラベルを取得できませんでした")
-        XCTAssertFalse(
-            labelsAfterPan.isEmpty,
-            "パン後の X 軸ラベルを取得できませんでした")
-        XCTAssertNotEqual(
-            labelsAfterPan, labelsBeforePan,
-            "パンで表示される時刻ラベルの集合が変わっていません")
     }
 
     /// タイドグラフ拡大表示の現在のズーム状態を accessibilityValue
-    /// から読む（項目35）。値は「表示幅 X.X時間 開始 Y.Y時間」形式で、
-    /// 1つ目の数値が表示幅（時間）、2つ目が範囲開始からの開始
-    /// オフセット（時間）。どの要素に値が載っても拾えるよう、
-    /// 値を部分一致で探してから数値を抽出する。
+    /// から読む（項目35）。値は「表示幅 X.X時間 開始 Y.Y時間 目盛り
+    /// Z分」形式で、1つ目の数値が表示幅（時間）、2つ目が範囲開始
+    /// からの開始オフセット（時間）、3つ目が X 軸の目盛り刻み（分）。
+    /// どの要素に値が載っても拾えるよう、値を部分一致で探してから
+    /// 数値を抽出する。
+    ///
+    /// 目盛り刻みを値経由で検証するのは、Charts の軸ラベルが
+    /// アクセシビリティ要素として公開されておらず、ラベル集合の
+    /// 取得による検証が CI で機能しなかったため（項目35再レビュー
+    /// 中-残）。旧 `tideAxisLabels` は全要素スナップショットの
+    /// リトライで test15 を約614秒まで膨張させていた問題もあり廃止。
     private func tideZoomState(
         _ app: XCUIApplication
-    ) -> (lengthHours: Double, startHours: Double)? {
+    ) -> (lengthHours: Double, startHours: Double, strideMinutes: Double)? {
         let element = app.descendants(matching: .any)
             .matching(NSPredicate(format: "value CONTAINS %@", "表示幅"))
             .firstMatch
@@ -750,56 +752,8 @@ final class FishCounterWatchUITests: XCTestCase {
                 .inverted)
             .filter { !$0.isEmpty }
             .compactMap(Double.init)
-        guard numbers.count >= 2 else { return nil }
-        return (numbers[0], numbers[1])
-    }
-
-    /// X 軸の時刻ラベルの集合（項目35）。軸ラベルは短い時刻文字列
-    /// なので、時刻らしい短いラベルを持つ要素を集める。ピンチ／パンで
-    /// 表示ウィンドウが変われば集合も変わる。
-    /// ラベルの書式はロケール依存で、CI シミュレータ（英語・24時間
-    /// 表記）では「03」「08」のような数字のみになることが撮影画像で
-    /// 実測された（screenshots run 49227052311 の ios-25/26）。
-    /// 従来の照合（「時」／AM／PM のみ）では CI では常に空集合になり、
-    /// 条件付きスキップに隠れて検証が機能していなかった
-    /// （項目35レビュー小-4 の無言スキップ解消で顕在化）。
-    /// 描画遅延の可能性に備え、空の間は最大約5秒リトライし、
-    /// 最終的に空なら空集合を返す（呼び出し側のアサートで失敗になる。
-    /// 無言スキップにはしない）。
-    private func tideAxisLabels(_ app: XCUIApplication) -> Set<String> {
-        for attempt in 0..<10 {
-            let labels = collectTideAxisLabels(app)
-            if !labels.isEmpty { return labels }
-            if attempt < 9 { Thread.sleep(forTimeInterval: 0.5) }
-        }
-        return []
-    }
-
-    private func collectTideAxisLabels(
-        _ app: XCUIApplication
-    ) -> Set<String> {
-        var labels: Set<String> = []
-        // Charts の軸ラベルは staticText 型とは限らない（実測:
-        // screenshots run 49231833801 でも staticTexts 経由では
-        // 撮影画像に写っている軸ラベルが取得できなかった）ため、
-        // 要素種別を限定せず全要素から短いラベルを集める。
-        for element in app.descendants(matching: .any)
-            .allElementsBoundByIndex {
-            let label = element.label
-            guard label.count <= 8 else { continue }
-            if label.hasSuffix("時")
-                || label.hasSuffix(" AM") || label.hasSuffix(" PM") {
-                labels.insert(label)
-            } else if let hour = Int(label), label.count <= 2,
-                      (0...23).contains(hour),
-                      label.allSatisfy(\.isNumber) {
-                // 24時間表記の時刻のみラベル（「03」「08」等）。
-                // この画面で数字のみの短い静的テキストは X 軸ラベル
-                // だけ（Y 軸は「150 cm」形式、潮位表は「1:25」形式）。
-                labels.insert(label)
-            }
-        }
-        return labels
+        guard numbers.count >= 3 else { return nil }
+        return (numbers[0], numbers[1], numbers[2])
     }
 
     /// 小刻みなドラッグで少しずつスクロールしながら要素を探す

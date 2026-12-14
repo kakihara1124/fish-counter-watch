@@ -1172,12 +1172,25 @@ struct TideChartView: View {
     }
 
     /// アクセシビリティ値（UIテストの数値アサート用）。表示幅（時間）と
-    /// 範囲開始からのウィンドウ開始オフセット（時間）を小数1桁で持つ。
+    /// 範囲開始からのウィンドウ開始オフセット（時間）を小数1桁で持ち、
+    /// 末尾に現在の X 軸目盛り刻み（分）を付ける。
+    ///
+    /// 目盛りを値に含めるのは、Charts の軸ラベルがアクセシビリティ
+    /// 要素として公開されず、UIテストから要素として取得できないため
+    /// （項目35再レビュー中-残: 静的テキスト／全要素種別／24時間表記の
+    /// 数字ラベルの3方式いずれでも CI で取得できなかった）。
+    /// 「目盛りが表示幅に連動して細かくなる」ことの検証は、実際に
+    /// チャートへ渡している `axisStride` の値をここで公開して行う。
+    /// VoiceOver でも刻みが読み上げられる副次効果がある。
     private var zoomAccessibilityValue: String {
         let lengthHours = visibleLength / 3600
         let startHours = windowStart.timeIntervalSince(data.dayStart) / 3600
+        let stride = TideChartZoom.axisStride(visibleLength: visibleLength)
+        let strideMinutes = stride.unit == .hour
+            ? stride.count * 60 : stride.count
         return String(
-            format: "表示幅 %.1f時間 開始 %.1f時間", lengthHours, startHours)
+            format: "表示幅 %.1f時間 開始 %.1f時間 目盛り %d分",
+            lengthHours, startHours, strideMinutes)
     }
 
     /// 縦軸（潮位 cm）の固定ドメイン。拡大表示でのみ使い、全体の最下限は
