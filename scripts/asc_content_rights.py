@@ -10,9 +10,12 @@ expose the field in a findable place).
 
 Steps:
   1. Find the app by bundle id.
-  2. Read appInfos and print the current contentRightsDeclaration.
-  3. PATCH each appInfo's contentRightsDeclaration to
+  2. Read the app resource and print the current contentRightsDeclaration.
+  3. PATCH the app resource's contentRightsDeclaration to
      USES_THIRD_PARTY_CONTENT.
+     (The attribute lives on `apps`, not `appInfos`: appInfos exposes it
+     read-only, and PATCHing it there returns ENTITY_ERROR.ATTRIBUTE.
+     UNKNOWN. The submission gate error also pointed at /v1/apps/{id}.)
   4. Re-fetch and verify the value stuck.
 
 Idempotent: if the value is already set, nothing is changed.
@@ -125,51 +128,42 @@ def main():
     if data.get("errors") or not data.get("data"):
         report_errors("GET apps", status, data)
         return 1
-    app_id = data["data"][0]["id"]
+    app = data["data"][0]
+    app_id = app["id"]
     print(f"App id={app_id}")
+    print(f"contentRightsDeclaration(before)={app['attributes'].get('contentRightsDeclaration')!r}")
 
-    status, data = c.request("GET", f"/v1/apps/{app_id}/appInfos", params={"limit": 10})
-    if status >= 300 or data.get("errors") or not data.get("data"):
-        report_errors("GET appInfos", status, data)
-        return 1
-    infos = data["data"]
-    for info in infos:
-        ia = info["attributes"]
-        print(f"appInfo id={info['id']} state={ia.get('appStoreState')} "
-              f"contentRightsDeclaration(before)={ia.get('contentRightsDeclaration')!r}")
-
-    for info in infos:
-        iid = info["id"]
-        if info["attributes"].get("contentRightsDeclaration") == VALUE:
-            print(f"appInfo {iid}: already {VALUE}, skipping")
-            continue
-        body = {"data": {"type": "appInfos", "id": iid,
+    if app["attributes"].get("contentRightsDeclaration") == VALUE:
+        print(f"already {VALUE}, skipping PATCH")
+    else:
+        body = {"data": {"type": "apps", "id": app_id,
                          "attributes": {"contentRightsDeclaration": VALUE}}}
-        st, resp = c.request("PATCH", f"/v1/appInfos/{iid}", body=body)
+        st, resp = c.request("PATCH", f"/v1/apps/{app_id}", body=body)
         if st == 200 and resp.get("data"):
-            print(f"appInfo {iid}: PATCH OK -> "
+            print(f"PATCH app OK -> "
                   f"{resp['data']['attributes'].get('contentRightsDeclaration')!r}")
         else:
-            report_errors(f"PATCH appInfo {iid}", st, resp)
+            report_errors("PATCH app", st, resp)
 
     if failures:
         print("RESULT: FAILED")
         return 1
 
-    # ---- verify ----
-    status, data = c.request("GET", f"/v1/apps/{app_id}/appInfos", params={"limit": 10})
-    if status >= 300 or data.get("errors"):
-        report_errors("VERIFY GET appInfos", status, data)
+    # ---- verify (app resource + appInfo read-back) ----
+    status, data = c.request("GET", f"/v1/apps/{app_id}")
+    if status >= 300 or data.get("errors") or not data.get("data"):
+        report_errors("VERIFY GET app", status, data)
         return 1
-    ok = True
-    for info in data.get("data", []):
-        v = info["attributes"].get("contentRightsDeclaration")
-        print(f"VERIFY appInfo id={info['id']} contentRightsDeclaration={v!r}")
-        if v != VALUE:
-            ok = False
-    if not ok:
+    v = data["data"]["attributes"].get("contentRightsDeclaration")
+    print(f"VERIFY app contentRightsDeclaration={v!r}")
+    if v != VALUE:
         print("RESULT: FAILED verification (value not set)")
         return 1
+    status, data = c.request("GET", f"/v1/apps/{app_id}/appInfos", params={"limit": 10})
+    if status == 200 and data.get("data"):
+        for info in data["data"]:
+            print(f"VERIFY appInfo id={info['id']} "
+                  f"contentRightsDeclaration={info['attributes'].get('contentRightsDeclaration')!r}")
     print("RESULT: contentRightsDeclaration set and verified")
     return 0
 
