@@ -755,7 +755,7 @@ final class FishCounterWatchUITests: XCTestCase {
     }
 
     /// X 軸の時刻ラベルの集合（項目35）。軸ラベルは短い時刻文字列
-    /// なので、時刻らしい短い静的テキストを集める。ピンチ／パンで
+    /// なので、時刻らしい短いラベルを持つ要素を集める。ピンチ／パンで
     /// 表示ウィンドウが変われば集合も変わる。
     /// ラベルの書式はロケール依存で、CI シミュレータ（英語・24時間
     /// 表記）では「03」「08」のような数字のみになることが撮影画像で
@@ -779,8 +779,13 @@ final class FishCounterWatchUITests: XCTestCase {
         _ app: XCUIApplication
     ) -> Set<String> {
         var labels: Set<String> = []
-        for text in app.staticTexts.allElementsBoundByIndex {
-            let label = text.label
+        // Charts の軸ラベルは staticText 型とは限らない（実測:
+        // screenshots run 49231833801 でも staticTexts 経由では
+        // 撮影画像に写っている軸ラベルが取得できなかった）ため、
+        // 要素種別を限定せず全要素から短いラベルを集める。
+        for element in app.descendants(matching: .any)
+            .allElementsBoundByIndex {
+            let label = element.label
             guard label.count <= 8 else { continue }
             if label.hasSuffix("時")
                 || label.hasSuffix(" AM") || label.hasSuffix(" PM") {
