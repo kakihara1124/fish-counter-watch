@@ -203,6 +203,71 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(twice.length, 4 * 3600)
     }
 
+    // MARK: - パン（項目35）
+
+    func testPanRightDragMovesWindowEarlier() {
+        // 指を右へプロット幅の半分ドラッグ → 表示幅の半分だけ早い時刻へ。
+        let base = TideChartZoom.Window(start: at(hours: 12), length: 12 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 150, plotWidth: 300)
+        XCTAssertEqual(window.start, at(hours: 6))
+        XCTAssertEqual(window.length, base.length)
+    }
+
+    func testPanLeftDragMovesWindowLater() {
+        let base = TideChartZoom.Window(start: at(hours: 0), length: 12 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: -150, plotWidth: 300)
+        XCTAssertEqual(window.start, at(hours: 6))
+        XCTAssertEqual(window.length, base.length)
+    }
+
+    func testPanClampsAtRangeStart() {
+        // 先頭より前へは行かない。
+        let base = TideChartZoom.Window(start: at(hours: 2), length: 12 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 300, plotWidth: 300)
+        XCTAssertEqual(window.start, rangeStart)
+        XCTAssertEqual(window.end, at(hours: 12))
+    }
+
+    func testPanClampsAtRangeEnd() {
+        // 末尾より後へは行かない。
+        let base = TideChartZoom.Window(start: at(hours: 10), length: 12 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: -300, plotWidth: 300)
+        XCTAssertEqual(window.start, at(hours: 12))
+        XCTAssertEqual(window.end, at(hours: 24))
+    }
+
+    func testPanWithZeroPlotWidthKeepsWindow() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 100, plotWidth: 0)
+        XCTAssertEqual(window, base)
+    }
+
+    func testPanWithNegativePlotWidthKeepsWindow() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 100, plotWidth: -300)
+        XCTAssertEqual(window, base)
+    }
+
+    func testPanWithZeroTranslationKeepsWindow() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 0, plotWidth: 300)
+        XCTAssertEqual(window, base)
+    }
+
     // MARK: - 目盛り刻み
 
     func testAxisStrideBoundaries() {

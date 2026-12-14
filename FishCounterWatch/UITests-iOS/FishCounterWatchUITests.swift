@@ -582,11 +582,15 @@ final class FishCounterWatchUITests: XCTestCase {
     }
 
     /// 項目34（項目31の拡大表示への追加要望、2026-12-14）: タイドグラフの
-    /// 拡大表示で、ピンチで時間軸を拡大・縮小できること。拡大前後の
-    /// スクリーンショットを残し、表示幅が変わったことは目視確認で担保する
-    /// （ピンチの成否そのものはシミュレータのジェスチャ再現に依存するため、
-    /// ここでは拡大表示が開けることと、ピンチ操作でアプリが落ちないことを
-    /// 固定する）。
+    /// 拡大表示で、ピンチで時間軸を拡大・縮小できること。
+    ///
+    /// 項目35（2026-12-14）: 実機でピンチが効かない不具合の修正に合わせ、
+    /// 本テストを強化した。従来はスクリーンショットの目視確認のみで、
+    /// ピンチが発火しなくても通過してしまう問題があったため、Chart の
+    /// accessibilityValue（表示幅・開始オフセットを時間数で公開）を読んで
+    /// ピンチ前後の表示幅の変化を**数値で**アサートする。あわせて X 軸
+    /// ラベルの集合がピンチ／パンで変わることも確認する。ピンチが
+    /// 発火しなければ必ず失敗するテストになっている。
     ///
     /// スクロールは通常の swipeUp だと詳細ページの途中セクションを
     /// 飛び越えて要素が階層に現れないことがある（項目33で test03/test13
@@ -619,17 +623,122 @@ final class FishCounterWatchUITests: XCTestCase {
             "タイドグラフの拡大表示が開けません")
         takeScreenshot(app, name: "ios-25-tide-zoom")
 
-        // ピンチアウトで拡大 → ピンチインで縮小。対象はグラフ本体。
+        // ピンチ／パンの対象はグラフ本体。
         let chart = app.descendants(matching: .any)
             .matching(NSPredicate(format: "identifier == %@", "tideZoomChart"))
             .firstMatch
         let target = chart.exists ? chart : app.windows.firstMatch
+
+        // 初期状態（表示幅・開始オフセット・軸ラベル）を数値で取得する。
+        let initial = tideZoomState(app)
+        XCTAssertNotNil(
+            initial,
+            "タイドグラフの accessibilityValue（表示幅・開始）を読めません")
+        let initialLabels = tideAxisLabels(app)
+        guard let initial else { return }
+        // 初期表示は従来幅（24時間範囲なら12時間幅・3時間刻み）。
+        XCTAssertEqual(initial.lengthHours, 12, accuracy: 1.0,
+                       "初期表示幅が想定と違います: \(initial)")
+
+        // ピンチアウトで拡大 → 表示幅が数値で小さくなること。
         target.pinch(withScale: 2.5, velocity: 1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-26-tide-zoom-pinched-out")
+        let zoomed = tideZoomState(app)
+        XCTAssertNotNil(zoomed, "ピンチアウト後の表示幅を読めません")
+        if let zoomed {
+            XCTAssertLessThan(
+                zoomed.lengthHours, initial.lengthHours - 1.0,
+                "ピンチアウトで表示幅が小さくなっていません: "
+                    + "\(initial.lengthHours) -> \(zoomed.lengthHours)")
+        }
+        let zoomedLabels = tideAxisLabels(app)
+        if !initialLabels.isEmpty && !zoomedLabels.isEmpty {
+            // 初期12時間幅=3時間刻み → 拡大後（約4.8時間幅）=1時間刻み。
+            XCTAssertNotEqual(
+                zoomedLabels, initialLabels,
+                "ピンチアウトで X 軸ラベルの集合が変わっていません")
+        }
+
+        // ピンチインで縮小 → 表示幅が初期近くへ戻ること。
         target.pinch(withScale: 0.4, velocity: -1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
+        let restored = tideZoomState(app)
+        XCTAssertNotNil(restored, "ピンチイン後の表示幅を読めません")
+        guard let zoomed, let restored else { return }
+        XCTAssertGreaterThan(
+            restored.lengthHours, zoomed.lengthHours + 1.0,
+            "ピンチインで表示幅が広がっていません: "
+                + "\(zoomed.lengthHours) -> \(restored.lengthHours)")
+        XCTAssertEqual(
+            restored.lengthHours, initial.lengthHours, accuracy: 1.5,
+            "ピンチインで初期表示幅へ戻っていません: "
+                + "\(initial.lengthHours) -> \(restored.lengthHours)")
+
+        // ドラッグでパン → 開始オフセットが早い時刻側へ動き、表示される
+        // 時刻ラベルの集合が変わること（初期表示は範囲の末尾寄せなので、
+        // 右スワイプ＝より早い時刻が見える方向へパンする）。
+        let labelsBeforePan = tideAxisLabels(app)
+        target.swipeRight()
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-28-tide-zoom-panned")
+        let panned = tideZoomState(app)
+        XCTAssertNotNil(panned, "パン後の開始オフセットを読めません")
+        if let panned {
+            XCTAssertLessThan(
+                panned.startHours, restored.startHours - 0.5,
+                "右スワイプのパンで開始位置が早まっていません: "
+                    + "\(restored.startHours) -> \(panned.startHours)")
+            XCTAssertEqual(
+                panned.lengthHours, restored.lengthHours, accuracy: 0.6,
+                "パンで表示幅が変わっています: "
+                    + "\(restored.lengthHours) -> \(panned.lengthHours)")
+        }
+        let labelsAfterPan = tideAxisLabels(app)
+        if !labelsBeforePan.isEmpty && !labelsAfterPan.isEmpty {
+            XCTAssertNotEqual(
+                labelsAfterPan, labelsBeforePan,
+                "パンで表示される時刻ラベルの集合が変わっていません")
+        }
+    }
+
+    /// タイドグラフ拡大表示の現在のズーム状態を accessibilityValue
+    /// から読む（項目35）。値は「表示幅 X.X時間 開始 Y.Y時間」形式で、
+    /// 1つ目の数値が表示幅（時間）、2つ目が範囲開始からの開始
+    /// オフセット（時間）。どの要素に値が載っても拾えるよう、
+    /// 値を部分一致で探してから数値を抽出する。
+    private func tideZoomState(
+        _ app: XCUIApplication
+    ) -> (lengthHours: Double, startHours: Double)? {
+        let element = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "value CONTAINS %@", "表示幅"))
+            .firstMatch
+        guard element.waitForExistence(timeout: 5),
+              let value = element.value as? String else { return nil }
+        let numbers = value
+            .components(separatedBy: CharacterSet(charactersIn: "0123456789.")
+                .inverted)
+            .filter { !$0.isEmpty }
+            .compactMap(Double.init)
+        guard numbers.count >= 2 else { return nil }
+        return (numbers[0], numbers[1])
+    }
+
+    /// X 軸の時刻ラベルの集合（項目35）。軸ラベルは短い時刻文字列
+    /// （「15時」や「3 PM」形式）なので、時刻らしい短い静的テキストを
+    /// 集める。ピンチ／パンで表示ウィンドウが変われば集合も変わる。
+    private func tideAxisLabels(_ app: XCUIApplication) -> Set<String> {
+        var labels: Set<String> = []
+        for text in app.staticTexts.allElementsBoundByIndex {
+            let label = text.label
+            guard label.count <= 8 else { continue }
+            if label.hasSuffix("時")
+                || label.hasSuffix(" AM") || label.hasSuffix(" PM") {
+                labels.insert(label)
+            }
+        }
+        return labels
     }
 
     /// 小刻みなドラッグで少しずつスクロールしながら要素を探す

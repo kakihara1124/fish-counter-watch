@@ -1079,17 +1079,32 @@ struct TideChartData {
 /// `TideChartZoom` が担う。ズーム状態は @State のため、拡大表示を閉じて
 /// 開き直すと初期表示（範囲の末尾側・既定の表示幅）に戻る。ダブルタップでも
 /// 初期表示に戻せる。
+///
+/// 項目35: ピンチが実機で効かない不具合の修正（2026-12-14）。項目34の
+/// 実装は Charts 内蔵スクロール（chartScrollableAxes + chartScrollPosition）
+/// を有効にした Chart に MagnifyGesture を外付けしていたが、実機では
+/// Charts 内蔵のパン用ジェスチャ処理がタッチ配送で優先され、外付けの
+/// MagnifyGesture が開始されなかった（横スクロールだけが効く症状）。
+/// XCUITest の合成ピンチは配送経路が異なるためシミュレータでは発火して
+/// いた。対策として内蔵スクロールを廃止し、表示ウィンドウ
+/// （windowStart + visibleLength）を自前状態で持ち、X 軸は
+/// chartXScale(domain:) で駆動する。ジェスチャは chartOverlay で
+/// プロット領域に重ねた透明レイヤーが一括で受け、ピンチ＝拡大・縮小、
+/// ドラッグ＝パン（自前実装）とする。
 struct TideChartView: View {
     let data: TideChartData
     let scrollable: Bool
 
-    /// 拡大表示のズーム状態（表示幅と表示開始時刻）。
+    /// 拡大表示のズーム状態（表示幅と表示ウィンドウの開始時刻）。
     @State private var visibleLength: TimeInterval
-    @State private var scrollStart: Date
+    @State private var windowStart: Date
     /// ピンチ開始時点のウィンドウ（倍率計算の基準。ジェスチャ中だけ保持）。
     @State private var pinchBase: TideChartZoom.Window?
     /// 直前のピンチイベントの倍率（ジェスチャの再開検出に使う）。
     @State private var pinchLastMagnification: Double?
+    /// 直前のドラッグイベントの水平移動量（パン変換はイベント毎の
+    /// 差分を現在のウィンドウへ積み上げるため）。
+    @State private var panLastTranslationX: CGFloat?
 
     init(data: TideChartData, scrollable: Bool) {
         self.data = data
@@ -1099,21 +1114,56 @@ struct TideChartView: View {
             rangeLength: data.rangeLength,
             initialLength: data.initialVisibleLength)
         _visibleLength = State(initialValue: initial.length)
-        _scrollStart = State(initialValue: initial.start)
+        _windowStart = State(initialValue: initial.start)
+    }
+
+    /// 表示ウィンドウの終了時刻。
+    private var windowEnd: Date {
+        windowStart.addingTimeInterval(visibleLength)
     }
 
     var body: some View {
         if scrollable {
             chart
-                .chartScrollableAxes(.horizontal)
-                .chartXVisibleDomain(length: visibleLength)
-                .chartScrollPosition(x: $scrollStart)
+                .chartXScale(domain: windowStart...windowEnd)
                 .chartYScale(domain: yDomain)
-                .gesture(pinchGesture)
-                .onTapGesture(count: 2) { resetZoom() }
+                .chartOverlay { proxy in
+                    // 項目35: ジェスチャはプロット領域に重ねた透明
+                    // レイヤーが受ける。Charts 内蔵ジェスチャは無効化
+                    // 済み（内蔵スクロール廃止）のため競合しない。
+                    GeometryReader { geometry in
+                        let plotFrame = geometry[proxy.plotAreaFrame]
+                        Rectangle()
+                            .fill(.clear)
+                            .contentShape(Rectangle())
+                            .frame(
+                                width: plotFrame.width,
+                                height: plotFrame.height)
+                            .position(x: plotFrame.midX, y: plotFrame.midY)
+                            .gesture(
+                                SimultaneousGesture(
+                                    pinchGesture,
+                                    panGesture(plotWidth: plotFrame.width)))
+                            .onTapGesture(count: 2) { resetZoom() }
+                    }
+                }
+                // UIテスト（test15）がピンチ／パンの効果を数値で検証
+                // できるよう、現在の表示幅と開始位置を読み取れる形で
+                // 公開する（項目35）。
+                .accessibilityValue(zoomAccessibilityValue)
         } else {
             chart
+                .chartXScale(domain: data.dayStart...data.rangeEnd)
         }
+    }
+
+    /// アクセシビリティ値（UIテストの数値アサート用）。表示幅（時間）と
+    /// 範囲開始からのウィンドウ開始オフセット（時間）を小数1桁で持つ。
+    private var zoomAccessibilityValue: String {
+        let lengthHours = visibleLength / 3600
+        let startHours = windowStart.timeIntervalSince(data.dayStart) / 3600
+        return String(
+            format: "表示幅 %.1f時間 開始 %.1f時間", lengthHours, startHours)
     }
 
     /// 縦軸（潮位 cm）の固定ドメイン。拡大表示でのみ使い、全体の最下限は
@@ -1128,7 +1178,6 @@ struct TideChartView: View {
     }
 
     /// ピンチでの拡大・縮小。中心はジェスチャ開始時点の表示中央。
-    /// 拡大中もドラッグでの移動は Charts のスクロールが担う。
     ///
     /// `pinchBase` は通常 `onEnded` で破棄されるが、ジェスチャが
     /// キャンセルされると残ることがある（レビュー中-3）。その場合、
@@ -1144,7 +1193,7 @@ struct TideChartView: View {
                         && abs((pinchLastMagnification ?? 1) - 1) > 0.15)
                 if pinchBase == nil || looksLikeNewGesture {
                     pinchBase = TideChartZoom.Window(
-                        start: scrollStart, length: visibleLength)
+                        start: windowStart, length: visibleLength)
                 }
                 guard let base = pinchBase else { return }
                 let window = TideChartZoom.pinchedWindow(
@@ -1154,12 +1203,45 @@ struct TideChartView: View {
                     magnification: magnification,
                     anchor: base.center)
                 visibleLength = window.length
-                scrollStart = window.start
+                windowStart = window.start
                 pinchLastMagnification = magnification
             }
             .onEnded { _ in
                 pinchBase = nil
                 pinchLastMagnification = nil
+            }
+    }
+
+    /// ドラッグでのパン（項目35で Charts 内蔵スクロールから自前実装へ）。
+    /// 変換はイベント毎の移動量の差分を現在のウィンドウへ積み上げる
+    /// （ジェスチャ開始時点の基準を持たないので、キャンセル後に基準が
+    /// 残ってジャンプする事故が起きない）。ピンチ進行中
+    /// （pinchBase != nil）は二本指の重心移動をパンと誤認しないよう
+    /// 更新を無視し、差分の基準だけ追従させる。minimumDistance は
+    /// デフォルト（10pt）のままにし、ダブルタップ認識と競合させない。
+    private func panGesture(plotWidth: CGFloat) -> some Gesture {
+        DragGesture()
+            .onChanged { value in
+                let translationX = value.translation.width
+                if pinchBase != nil {
+                    panLastTranslationX = translationX
+                    return
+                }
+                let delta = translationX - (panLastTranslationX ?? 0)
+                panLastTranslationX = translationX
+                guard delta != 0 else { return }
+                let window = TideChartZoom.pannedWindow(
+                    rangeStart: data.dayStart,
+                    rangeLength: data.rangeLength,
+                    base: TideChartZoom.Window(
+                        start: windowStart, length: visibleLength),
+                    translationX: Double(delta),
+                    plotWidth: Double(plotWidth))
+                windowStart = window.start
+                visibleLength = window.length
+            }
+            .onEnded { _ in
+                panLastTranslationX = nil
             }
     }
 
@@ -1170,9 +1252,10 @@ struct TideChartView: View {
             rangeLength: data.rangeLength,
             initialLength: data.initialVisibleLength)
         visibleLength = initial.length
-        scrollStart = initial.start
+        windowStart = initial.start
         pinchBase = nil
         pinchLastMagnification = nil
+        panLastTranslationX = nil
     }
 
     private var chart: some View {
@@ -1236,7 +1319,8 @@ struct TideChartView: View {
                 .symbolSize(55)
             }
         }
-        .chartXScale(domain: data.dayStart...data.rangeEnd)
+        // X スケールは分岐ごとに付ける（項目35: インライン＝全体範囲、
+        // scrollable＝表示ウィンドウ。共有部分に置くと二重適用になる）。
         .chartXAxis {
             // 目盛り刻みは表示幅に応じて切り替える（拡大先でも時刻の
             // 目安が残るように。レビュー中-1）。インライン表示は

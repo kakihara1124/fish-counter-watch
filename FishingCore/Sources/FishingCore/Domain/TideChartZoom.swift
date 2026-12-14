@@ -129,4 +129,35 @@ public enum TideChartZoom {
             start: start, length: newLength,
             rangeStart: rangeStart, rangeLength: rangeLength)
     }
+
+    /// ドラッグ（パン）操作後のウィンドウ（項目35）。
+    ///
+    /// Charts 内蔵スクロールを廃止し、パンを View 側の DragGesture で
+    /// 自前実装するための変換。表示幅は変えず、開始時刻だけをずらす。
+    ///
+    /// - Parameters:
+    ///   - base: 変換の基準ウィンドウ（View 側はイベント毎に現在の
+    ///     ウィンドウを渡し、移動量の差分を積み上げる使い方もできる）。
+    ///   - translationX: 指の水平移動量（ポイント、右が正）。
+    ///     指を右へドラッグするとコンテンツが指に付いて右へ動き、
+    ///     より早い時刻が見える（ウィンドウ開始が早まる）。Charts 内蔵
+    ///     スクロールと同じ向き。
+    ///   - plotWidth: プロット領域の幅（ポイント）。0 以下では変換
+    ///     できないため、基準ウィンドウをクランプして返す。
+    public static func pannedWindow(
+        rangeStart: Date, rangeLength: TimeInterval,
+        base: Window, translationX: Double, plotWidth: Double
+    ) -> Window {
+        guard plotWidth > 0, base.length > 0, translationX.isFinite else {
+            return clampedWindow(
+                start: base.start, length: base.length,
+                rangeStart: rangeStart, rangeLength: rangeLength)
+        }
+        // プロット幅いっぱいのドラッグで表示幅分だけ時刻がずれる。
+        // 右ドラッグ（正）で開始が早まるので符号は負。
+        let shift = -translationX / plotWidth * base.length
+        return clampedWindow(
+            start: base.start.addingTimeInterval(shift), length: base.length,
+            rangeStart: rangeStart, rangeLength: rangeLength)
+    }
 }
