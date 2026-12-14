@@ -42,6 +42,7 @@ struct SettingsView: View {
 
     var body: some View {
         List {
+            guideSection
             speciesSection
             fieldSection
             limitSection
@@ -56,6 +57,24 @@ struct SettingsView: View {
         .onAppear { model.reload() }
         .sheet(item: $shareFilePayload) { payload in
             ActivityShareSheet(items: [payload.url])
+        }
+    }
+
+    // MARK: - 使い方
+
+    /// 使い方ガイドへの導線（List 先頭）。説明文はガイド側に集約し、
+    /// ここには導線だけを置く。
+    private var guideSection: some View {
+        Section {
+            NavigationLink {
+                GuideView()
+            } label: {
+                Text("使い方ガイド")
+                    .foregroundStyle(PhonePalette.text)
+            }
+            .phoneListRow()
+        } header: {
+            Text("使い方").phoneSectionHeader().foregroundStyle(PhonePalette.textSub)
         }
     }
 

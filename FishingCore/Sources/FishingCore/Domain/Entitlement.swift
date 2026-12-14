@@ -367,6 +367,23 @@ public final class FirstLaunchStore {
         )
     }
 
+    /// 既に記録済みの初回起動日を、書き込まずに読む（読み取り専用）。
+    ///
+    /// 両方にあれば `resolveFirstLaunchDate` と同じく古い方を正とするが、
+    /// 控えの補完や新規記録は一切行わない。アップグレードした既存ユーザー
+    /// （このアプリの旧版を既に使っていた端末）かどうかを、状態を変えずに
+    /// 判定するために使う（初回案内のゲート判定。中-3 対応）。
+    public func existingFirstLaunchDate() -> Date? {
+        let localDate = local.date(forKey: Self.key)
+        let cloudDate = cloud?.date(forKey: Self.key)
+        switch (localDate, cloudDate) {
+        case let (l?, c?): return min(l, c)
+        case let (l?, nil): return l
+        case let (nil, c?): return c
+        case (nil, nil): return nil
+        }
+    }
+
     /// 初回起動日を解決する。未記録なら now を記録して返す。
     @discardableResult
     public func resolveFirstLaunchDate(now: Date) -> Date {
