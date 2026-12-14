@@ -1128,18 +1128,27 @@ struct TideChartView: View {
                 .chartXScale(domain: windowStart...windowEnd)
                 .chartYScale(domain: yDomain)
                 .chartOverlay { proxy in
-                    // 項目35: ジェスチャはプロット領域に重ねた透明
+                    // 項目35: ジェスチャは Chart 全面に重ねた透明
                     // レイヤーが受ける。Charts 内蔵ジェスチャは無効化
                     // 済み（内蔵スクロール廃止）のため競合しない。
+                    // ヒット領域はプロット領域ではなく Chart 全面にする:
+                    // ピンチインは二本指が離れた位置から始まるため、
+                    // プロット領域だけだと開始タッチが軸ラベル側へ
+                    // はみ出してジェスチャが始まらない（screenshots
+                    // run 49210732497 の test15 で実証: ピンチアウトは
+                    // 効くがピンチインだけ表示幅が変わらなかった）。
+                    // パンのポイント→秒変換にはプロット幅を使う。
                     GeometryReader { geometry in
                         let plotFrame = geometry[proxy.plotAreaFrame]
                         Rectangle()
                             .fill(.clear)
                             .contentShape(Rectangle())
                             .frame(
-                                width: plotFrame.width,
-                                height: plotFrame.height)
-                            .position(x: plotFrame.midX, y: plotFrame.midY)
+                                width: geometry.size.width,
+                                height: geometry.size.height)
+                            .position(
+                                x: geometry.size.width / 2,
+                                y: geometry.size.height / 2)
                             .gesture(
                                 SimultaneousGesture(
                                     pinchGesture,
