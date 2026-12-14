@@ -755,13 +755,17 @@ final class FishCounterWatchUITests: XCTestCase {
     }
 
     /// X 軸の時刻ラベルの集合（項目35）。軸ラベルは短い時刻文字列
-    /// （「15時」や「3 PM」形式）なので、時刻らしい短い静的テキストを
-    /// 集める。ピンチ／パンで表示ウィンドウが変われば集合も変わる。
-    /// 軸ラベルの描画は accessibilityValue の出現より遅れることがあり、
-    /// 開いた直後は空集合になることが実測された（screenshots run
-    /// 49223119296）。そのため空の間は最大約5秒リトライし、最終的に
-    /// 空なら空集合を返す（呼び出し側のアサートで失敗になる。
-    /// 無言スキップにはしない＝項目35レビュー小-4）。
+    /// なので、時刻らしい短い静的テキストを集める。ピンチ／パンで
+    /// 表示ウィンドウが変われば集合も変わる。
+    /// ラベルの書式はロケール依存で、CI シミュレータ（英語・24時間
+    /// 表記）では「03」「08」のような数字のみになることが撮影画像で
+    /// 実測された（screenshots run 49227052311 の ios-25/26）。
+    /// 従来の照合（「時」／AM／PM のみ）では CI では常に空集合になり、
+    /// 条件付きスキップに隠れて検証が機能していなかった
+    /// （項目35レビュー小-4 の無言スキップ解消で顕在化）。
+    /// 描画遅延の可能性に備え、空の間は最大約5秒リトライし、
+    /// 最終的に空なら空集合を返す（呼び出し側のアサートで失敗になる。
+    /// 無言スキップにはしない）。
     private func tideAxisLabels(_ app: XCUIApplication) -> Set<String> {
         for attempt in 0..<10 {
             let labels = collectTideAxisLabels(app)
@@ -780,6 +784,13 @@ final class FishCounterWatchUITests: XCTestCase {
             guard label.count <= 8 else { continue }
             if label.hasSuffix("時")
                 || label.hasSuffix(" AM") || label.hasSuffix(" PM") {
+                labels.insert(label)
+            } else if let hour = Int(label), label.count <= 2,
+                      (0...23).contains(hour),
+                      label.allSatisfy(\.isNumber) {
+                // 24時間表記の時刻のみラベル（「03」「08」等）。
+                // この画面で数字のみの短い静的テキストは X 軸ラベル
+                // だけ（Y 軸は「150 cm」形式、潮位表は「1:25」形式）。
                 labels.insert(label)
             }
         }
