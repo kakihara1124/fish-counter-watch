@@ -570,7 +570,7 @@ final class FishCounterWatchUITests: XCTestCase {
         target.pinch(withScale: 2.5, velocity: 1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-26-tide-zoom-pinched-out")
-        target.pinch(withScale: 0.4, velocity: 1.0)
+        target.pinch(withScale: 0.4, velocity: -1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
     }
