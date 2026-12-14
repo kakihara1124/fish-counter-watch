@@ -497,6 +497,63 @@ final class FishCounterWatchUITests: XCTestCase {
                       "場所名を東京湾へ戻せませんでした")
     }
 
+    /// 初回案内（オンボーディング）と使い方ガイドの確認。
+    ///
+    /// `-OnboardingPreview` で完了済みでも案内を強制表示し、ページ送り→
+    /// 「はじめる」でタブバーが出ることまでを通す。続けて設定タブから
+    /// 「使い方ガイド」を開き、見出しが見えることを確認する。
+    func test15OnboardingAndGuide() {
+        let app = XCUIApplication()
+        app.launchArguments += [
+            "-AppleLanguages", "(ja)",
+            "-AppleLocale", "ja_JP",
+            "-UITestSeed", "phoneDemo",
+            "-OnboardingPreview",
+        ]
+        app.launch()
+
+        // 1ページ目（価値説明）の見出し。
+        let firstTitle = app.staticTexts["魚が上がった瞬間に数える"]
+        XCTAssertTrue(firstTitle.waitForExistence(timeout: 20),
+                      "オンボーディング1ページ目の見出しが表示されません")
+        takeScreenshot(app, name: "ios-27-onboarding-1")
+
+        // ページ送り: 2ページ目（Watch連携）→ 3ページ目（プラン説明）。
+        app.swipeLeft()
+        let secondTitle = app.staticTexts["釣行は Watch で始める"]
+        XCTAssertTrue(secondTitle.waitForExistence(timeout: 10),
+                      "オンボーディング2ページ目へ送れません")
+        takeScreenshot(app, name: "ios-28-onboarding-2")
+
+        app.swipeLeft()
+        let thirdTitle = app.staticTexts["全員プロでスタート"]
+        XCTAssertTrue(thirdTitle.waitForExistence(timeout: 10),
+                      "オンボーディング3ページ目へ送れません")
+        takeScreenshot(app, name: "ios-29-onboarding-3")
+
+        // 「はじめる」でタブバーが出る。
+        let startButton = app.buttons["はじめる"]
+        XCTAssertTrue(startButton.waitForExistence(timeout: 10),
+                      "「はじめる」ボタンが表示されません")
+        startButton.tap()
+        XCTAssertTrue(app.buttons["ホーム"].waitForExistence(timeout: 15),
+                      "「はじめる」を押してもタブバーが出ません")
+
+        // 設定タブ → 使い方ガイド。
+        app.buttons["設定"].tap()
+        XCTAssertTrue(app.navigationBars["設定"].waitForExistence(timeout: 15))
+        let guideLink = app.buttons["使い方ガイド"]
+        XCTAssertTrue(guideLink.waitForExistence(timeout: 10),
+                      "設定に「使い方ガイド」の導線がありません")
+        guideLink.tap()
+        XCTAssertTrue(app.navigationBars["使い方ガイド"].waitForExistence(timeout: 15),
+                      "使い方ガイドが開きません")
+        XCTAssertTrue(
+            app.staticTexts["このアプリでできること"].waitForExistence(timeout: 10),
+            "使い方ガイドの見出しが表示されません")
+        takeScreenshot(app, name: "ios-30-guide")
+    }
+
     /// 設定済みの場所名を「変更する」→ 全文を書き換え →「保存」で
     /// 変更する一連の操作（test14 用）。
     private func renamePlace(_ app: XCUIApplication, from current: String, to newName: String) {
