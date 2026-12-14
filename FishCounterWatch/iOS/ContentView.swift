@@ -1,4 +1,5 @@
 import SwiftUI
+import FishingCore
 
 /// iPhone 側のルート画面（4タブ：ホーム／履歴／分析／設定）。
 ///
@@ -32,6 +33,29 @@ struct ContentView: View {
     @Environment(\.scenePhase) private var scenePhase
     @State private var model: PhoneModel?
     @State private var selectedTab = 0
+    /// 初回案内のゲート。初回起動時のみタブの代わりに案内を出し、
+    /// 完了／スキップでタブへ進む。
+    @State private var showsOnboarding: Bool
+
+    init() {
+        _showsOnboarding = State(initialValue: Self.shouldShowOnboardingAtLaunch)
+    }
+
+    /// 起動時に初回案内を出すかどうか。
+    ///
+    /// DEBUG のみ起動引数で上書きする（Release には影響させない）:
+    /// - `-UITestSeed` があるときはゲートを素通りする
+    ///   （既存の撮影 UI テストを壊さないため）
+    /// - `-OnboardingPreview` があるときは完了済みでも強制表示する
+    ///   （オンボーディングの UI テスト用）
+    private static var shouldShowOnboardingAtLaunch: Bool {
+        #if DEBUG
+        let arguments = ProcessInfo.processInfo.arguments
+        if arguments.contains("-OnboardingPreview") { return true }
+        if arguments.contains("-UITestSeed") { return false }
+        #endif
+        return !OnboardingStore().isCompleted
+    }
 
     /// 自前タブバーの高さ（ホームインジケータ分を除く）。
     private let tabBarHeight: CGFloat = 54
@@ -49,7 +73,11 @@ struct ContentView: View {
 
     var body: some View {
         Group {
-            if let model {
+            if showsOnboarding {
+                OnboardingView {
+                    showsOnboarding = false
+                }
+            } else if let model {
                 ZStack(alignment: .bottom) {
                     TabView(selection: $selectedTab) {
                         tabRoot { HomeView() }.tag(0)
