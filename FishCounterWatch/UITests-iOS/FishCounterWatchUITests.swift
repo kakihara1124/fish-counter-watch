@@ -757,7 +757,23 @@ final class FishCounterWatchUITests: XCTestCase {
     /// X 軸の時刻ラベルの集合（項目35）。軸ラベルは短い時刻文字列
     /// （「15時」や「3 PM」形式）なので、時刻らしい短い静的テキストを
     /// 集める。ピンチ／パンで表示ウィンドウが変われば集合も変わる。
+    /// 軸ラベルの描画は accessibilityValue の出現より遅れることがあり、
+    /// 開いた直後は空集合になることが実測された（screenshots run
+    /// 49223119296）。そのため空の間は最大約5秒リトライし、最終的に
+    /// 空なら空集合を返す（呼び出し側のアサートで失敗になる。
+    /// 無言スキップにはしない＝項目35レビュー小-4）。
     private func tideAxisLabels(_ app: XCUIApplication) -> Set<String> {
+        for attempt in 0..<10 {
+            let labels = collectTideAxisLabels(app)
+            if !labels.isEmpty { return labels }
+            if attempt < 9 { Thread.sleep(forTimeInterval: 0.5) }
+        }
+        return []
+    }
+
+    private func collectTideAxisLabels(
+        _ app: XCUIApplication
+    ) -> Set<String> {
         var labels: Set<String> = []
         for text in app.staticTexts.allElementsBoundByIndex {
             let label = text.label
