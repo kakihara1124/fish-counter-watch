@@ -660,7 +660,12 @@ final class FishCounterWatchUITests: XCTestCase {
                 "ピンチアウトで X 軸ラベルの集合が変わっていません")
         }
 
-        // ピンチインで縮小 → 表示幅が初期近くへ戻ること。
+        // ピンチインで縮小 → 表示幅が広がること。XCUITest の合成ピンチは
+        // ピンチアウト（scale 2.5 指定で実効約5倍）とピンチイン
+        // （scale 0.4 指定で実効約0.4倍）で実効倍率が非対称なため、
+        // 1往復で初期幅へ正確に戻ることはアサートしない（実測:
+        // screenshots run 49214617143 で 12.0 → 2.3 → 5.6 時間）。
+        // 初期表示への復帰はダブルタップのリセットで検証する。
         target.pinch(withScale: 0.4, velocity: -1.0)
         Thread.sleep(forTimeInterval: 1)
         takeScreenshot(app, name: "ios-27-tide-zoom-pinched-in")
@@ -671,10 +676,22 @@ final class FishCounterWatchUITests: XCTestCase {
             restored.lengthHours, zoomed.lengthHours + 1.0,
             "ピンチインで表示幅が広がっていません: "
                 + "\(zoomed.lengthHours) -> \(restored.lengthHours)")
+
+        // ダブルタップで初期表示へリセットされること。
+        target.doubleTap()
+        Thread.sleep(forTimeInterval: 1)
+        takeScreenshot(app, name: "ios-31-tide-zoom-reset")
+        let reset = tideZoomState(app)
+        XCTAssertNotNil(reset, "ダブルタップ後の表示幅を読めません")
+        guard let reset else { return }
         XCTAssertEqual(
-            restored.lengthHours, initial.lengthHours, accuracy: 1.5,
-            "ピンチインで初期表示幅へ戻っていません: "
-                + "\(initial.lengthHours) -> \(restored.lengthHours)")
+            reset.lengthHours, initial.lengthHours, accuracy: 1.0,
+            "ダブルタップで初期表示幅へ戻っていません: "
+                + "\(initial.lengthHours) -> \(reset.lengthHours)")
+        XCTAssertEqual(
+            reset.startHours, initial.startHours, accuracy: 1.0,
+            "ダブルタップで初期表示位置へ戻っていません: "
+                + "\(initial.startHours) -> \(reset.startHours)")
 
         // ドラッグでパン → 開始オフセットが早い時刻側へ動き、表示される
         // 時刻ラベルの集合が変わること（初期表示は範囲の末尾寄せなので、
@@ -687,13 +704,13 @@ final class FishCounterWatchUITests: XCTestCase {
         XCTAssertNotNil(panned, "パン後の開始オフセットを読めません")
         if let panned {
             XCTAssertLessThan(
-                panned.startHours, restored.startHours - 0.5,
+                panned.startHours, reset.startHours - 0.5,
                 "右スワイプのパンで開始位置が早まっていません: "
-                    + "\(restored.startHours) -> \(panned.startHours)")
+                    + "\(reset.startHours) -> \(panned.startHours)")
             XCTAssertEqual(
-                panned.lengthHours, restored.lengthHours, accuracy: 0.6,
+                panned.lengthHours, reset.lengthHours, accuracy: 0.6,
                 "パンで表示幅が変わっています: "
-                    + "\(restored.lengthHours) -> \(panned.lengthHours)")
+                    + "\(reset.lengthHours) -> \(panned.lengthHours)")
         }
         let labelsAfterPan = tideAxisLabels(app)
         if !labelsBeforePan.isEmpty && !labelsAfterPan.isEmpty {
