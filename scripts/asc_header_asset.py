@@ -193,8 +193,7 @@ def main():
 
     st, ref = c.request("GET", "/v1/appAssetLibraryRefData")
     if st == 200:
-        print(f"refData keys: {sorted((ref.get('data') or {}).get('attributes', {}).keys())}")
-        print(f"refData: {json.dumps(ref.get('data'), ensure_ascii=False)[:1500]}")
+        print(f"refData: {json.dumps(ref.get('data'), ensure_ascii=False)[:2500]}")
     else:
         print(f"refData GET HTTP {st} (diagnostic only, continuing)")
 
