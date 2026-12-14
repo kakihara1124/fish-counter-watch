@@ -546,11 +546,13 @@ final class FishCounterWatchUITests: XCTestCase {
         Thread.sleep(forTimeInterval: 3)
 
         let expandButton = app.buttons["グラフを拡大"]
-        scrollGentlyUntilExists(app, expandButton, maxAttempts: 8)
+        scrollGentlyUntilExists(app, expandButton, maxAttempts: 16)
         guard expandButton.waitForExistence(timeout: 10) else {
             // 潮データが取得できない環境では拡大ボタン自体が出ない。
-            // その場合は画面の成立だけ確認して終える（StoreScreenshotTests
+            // その場合はセクションの状態が見える位置に戻して撮影し、
+            // 画面の成立だけ確認して終える（StoreScreenshotTests
             // の潮汐グラフ撮影と同じ扱い）。
+            scrollGentlyUpUntilExists(app, tideHeader)
             takeScreenshot(app, name: "ios-25-tide-zoom-unavailable")
             return
         }
@@ -583,6 +585,19 @@ final class FishCounterWatchUITests: XCTestCase {
             withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         let end = app.coordinate(
             withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+        for _ in 0..<maxAttempts where !element.exists {
+            start.press(forDuration: 0.1, thenDragTo: end)
+        }
+    }
+
+    /// `scrollGentlyUntilExists` の上方向版（test15 の状態撮影用）。
+    private func scrollGentlyUpUntilExists(
+        _ app: XCUIApplication, _ element: XCUIElement, maxAttempts: Int = 24
+    ) {
+        let start = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.38))
+        let end = app.coordinate(
+            withNormalizedOffset: CGVector(dx: 0.5, dy: 0.72))
         for _ in 0..<maxAttempts where !element.exists {
             start.press(forDuration: 0.1, thenDragTo: end)
         }

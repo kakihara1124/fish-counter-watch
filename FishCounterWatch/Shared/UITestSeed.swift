@@ -180,6 +180,11 @@ enum UITestSeed {
     // MARK: - iPhone
 
     private static func seedPhoneDemo(repository: TripRepository) throws {
+        // 潮汐グラフの表示確認用: 種データの釣行には GPS 座標も潮汐
+        // スナップショットも無いため、観測局のフォールバック
+        // （前回使用の観測局。TideService.lastStationDefaultsKey と同値）に
+        // 横浜（QS）を入れておき、詳細で潮データが読み込めるようにする。
+        UserDefaults.standard.set("QS", forKey: "tide.lastStationID")
         let species = try seedPresets(repository: repository)
         guard let sawara = species["サワラ"],
               let aji = species["アジ"],
