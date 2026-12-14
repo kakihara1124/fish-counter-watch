@@ -187,6 +187,17 @@ def main():
     version = next((v for v in versions
                     if v["attributes"].get("appStoreState") == "PREPARE_FOR_SUBMISSION"), None)
     if version is None:
+        # Resume case: once a version is attached to the active review
+        # submission, its appStoreState becomes READY_FOR_REVIEW (measured
+        # 2026-12-14: item-add succeeded, submit was interrupted). Accept
+        # it and continue; the submission scan below still no-ops if a
+        # submission is already WAITING_FOR_REVIEW / IN_REVIEW.
+        version = next((v for v in versions
+                        if v["attributes"].get("appStoreState") == "READY_FOR_REVIEW"), None)
+        if version is not None:
+            print("note: version is READY_FOR_REVIEW (already attached to a "
+                  "review submission); resuming submission flow")
+    if version is None:
         for v in versions:
             print(f"version {v['attributes'].get('versionString')} "
                   f"state={v['attributes'].get('appStoreState')}")
