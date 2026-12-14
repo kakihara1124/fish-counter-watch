@@ -1102,6 +1102,11 @@ struct TideChartView: View {
     @State private var pinchBase: TideChartZoom.Window?
     /// 直前のピンチイベントの倍率（ジェスチャの再開検出に使う）。
     @State private var pinchLastMagnification: Double?
+    /// `pinchBase` を取り直した時点の倍率。実効倍率は
+    /// 「現在の倍率 ÷ この値」で計算する（項目35レビュー小-1）。
+    @State private var pinchBaseMagnification: Double = 1
+    /// 直前のピンチイベントの時刻（イベント間隔による再開検出に使う）。
+    @State private var pinchLastEventTime: Date?
     /// 直前のドラッグイベントの水平移動量（パン変換はイベント毎の
     /// 差分を現在のウィンドウへ積み上げるため）。
     @State private var panLastTranslationX: CGFloat?
@@ -1193,38 +1198,68 @@ struct TideChartView: View {
     /// 次のジェスチャは倍率が 1 付近から再開するのに対し、前回の倍率は
     /// 1 から離れたまま保持されているため、その不連続を検出して
     /// 現在の表示から取り直す（古い基準でのジャンプ防止）。
+    ///
+    /// 取り直しの際は、その時点の倍率も基準として保持し
+    /// （`pinchBaseMagnification`）、実効倍率は「現在の倍率 ÷ 基準倍率」
+    /// で計算する。取り直した瞬間は実効倍率が 1 になるため表示は跳ばず、
+    /// 倍率 1.05〜1.15 付近でキャンセルされた浅いピンチでも、次回ピンチの
+    /// 開始直後に古い基準の幅へ戻るジャンプが起きない
+    /// （項目35レビュー小-1）。再開検出には倍率の不連続に加え、
+    /// イベント間隔（0.35秒を超える空白は新規ジェスチャとみなす）も使う。
     private var pinchGesture: some Gesture {
         MagnifyGesture()
             .onChanged { value in
                 let magnification = Double(value.magnification)
+                let eventTime = value.time
+                let timeGap = pinchLastEventTime.map {
+                    eventTime.timeIntervalSince($0)
+                } ?? .infinity
                 let looksLikeNewGesture = pinchLastMagnification == nil
+                    || timeGap > 0.35
                     || (abs(magnification - 1) < 0.05
                         && abs((pinchLastMagnification ?? 1) - 1) > 0.15)
                 if pinchBase == nil || looksLikeNewGesture {
                     pinchBase = TideChartZoom.Window(
                         start: windowStart, length: visibleLength)
+                    pinchBaseMagnification = magnification
                 }
-                guard let base = pinchBase else { return }
+                pinchLastMagnification = magnification
+                pinchLastEventTime = eventTime
+                guard let base = pinchBase,
+                      pinchBaseMagnification > 0 else { return }
+                let effectiveMagnification =
+                    magnification / pinchBaseMagnification
+                guard effectiveMagnification.isFinite,
+                      effectiveMagnification > 0 else { return }
                 let window = TideChartZoom.pinchedWindow(
                     rangeStart: data.dayStart,
                     rangeLength: data.rangeLength,
                     base: base,
-                    magnification: magnification,
+                    magnification: effectiveMagnification,
                     anchor: base.center)
                 visibleLength = window.length
                 windowStart = window.start
-                pinchLastMagnification = magnification
             }
             .onEnded { _ in
                 pinchBase = nil
                 pinchLastMagnification = nil
+                pinchBaseMagnification = 1
+                pinchLastEventTime = nil
+                // ピンチ終了後に残った1本指でパンが継続する場合、
+                // translation の基準が二本指重心から切り替わって
+                // 不連続になりうるため、パンの差分基準も破棄し、
+                // 次のパンイベントで取り直させる（項目35レビュー中-2(b)）。
+                panLastTranslationX = nil
             }
     }
 
     /// ドラッグでのパン（項目35で Charts 内蔵スクロールから自前実装へ）。
-    /// 変換はイベント毎の移動量の差分を現在のウィンドウへ積み上げる
-    /// （ジェスチャ開始時点の基準を持たないので、キャンセル後に基準が
-    /// 残ってジャンプする事故が起きない）。ピンチ進行中
+    /// 変換はイベント毎の移動量の差分を現在のウィンドウへ積み上げる。
+    /// 差分の計算は `TideChartZoom.panDelta` に委ねる: ジェスチャが
+    /// キャンセルされると `onEnded` が呼ばれず `panLastTranslationX` が
+    /// 残ることがあるが、次回ジェスチャの初回イベントでは前回値との
+    /// 差分が不連続になる（または前回値自体がない）ため、差分を 0 に
+    /// 倒してジャンプを防ぐ（項目35レビュー中-1）。ピンチ進行中
     /// （pinchBase != nil）は二本指の重心移動をパンと誤認しないよう
     /// 更新を無視し、差分の基準だけ追従させる。minimumDistance は
     /// デフォルト（10pt）のままにし、ダブルタップ認識と競合させない。
@@ -1232,11 +1267,17 @@ struct TideChartView: View {
         DragGesture()
             .onChanged { value in
                 let translationX = value.translation.width
+                guard translationX.isFinite else {
+                    panLastTranslationX = nil
+                    return
+                }
                 if pinchBase != nil {
                     panLastTranslationX = translationX
                     return
                 }
-                let delta = translationX - (panLastTranslationX ?? 0)
+                let delta = TideChartZoom.panDelta(
+                    translationX: Double(translationX),
+                    lastTranslationX: panLastTranslationX.map(Double.init))
                 panLastTranslationX = translationX
                 guard delta != 0 else { return }
                 let window = TideChartZoom.pannedWindow(
@@ -1244,7 +1285,7 @@ struct TideChartView: View {
                     rangeLength: data.rangeLength,
                     base: TideChartZoom.Window(
                         start: windowStart, length: visibleLength),
-                    translationX: Double(delta),
+                    translationX: delta,
                     plotWidth: Double(plotWidth))
                 windowStart = window.start
                 visibleLength = window.length
@@ -1264,6 +1305,8 @@ struct TideChartView: View {
         windowStart = initial.start
         pinchBase = nil
         pinchLastMagnification = nil
+        pinchBaseMagnification = 1
+        pinchLastEventTime = nil
         panLastTranslationX = nil
     }
 

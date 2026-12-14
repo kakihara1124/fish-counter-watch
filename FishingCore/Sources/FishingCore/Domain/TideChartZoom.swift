@@ -160,4 +160,39 @@ public enum TideChartZoom {
             start: base.start.addingTimeInterval(shift), length: base.length,
             rangeStart: rangeStart, rangeLength: rangeLength)
     }
+
+    /// 1イベント分のパン移動量として妥当な上限（ポイント）。
+    ///
+    /// ジェスチャイベントは表示リフレッシュ間隔で届くため、通常の
+    /// 指の動きでは1イベントの移動量は数十ptを超えない。これを超える
+    /// 差分は、ジェスチャのキャンセルで前回の最終 translation が残った
+    /// 場合や、ピンチ→パンの受け渡しで translation の基準が切り替わった
+    /// 場合の「不連続」とみなす（項目35レビュー中-1／中-2(b)）。
+    public static let maximumPanDeltaPerEvent: Double = 100
+
+    /// パンのイベント毎差分（項目35レビュー中-1）。
+    ///
+    /// DragGesture の translation はジェスチャ開始時点からの累積値で、
+    /// View 側は前回イベントの値との差分を現在のウィンドウへ積み上げる。
+    /// 前回値がジェスチャのキャンセル等で残存すると、次のジェスチャの
+    /// 初回イベントで大きな偽の差分が生じ、表示がジャンプする。
+    /// そのため次の場合は差分を 0 とし、呼び出し側が前回値を今回の値で
+    /// 更新することで、次イベントから正常に追従させる。
+    ///
+    /// - 前回値がない（ジェスチャの初回イベント。開始直後の
+    ///   minimumDistance 分＝約10ptの追従遅れと引き換えに、残存状態の
+    ///   有無によらず初回ジャンプが起きない）。
+    /// - translation／前回値が非有限（NaN・無限大）。
+    /// - 差分の絶対値が `maximumPanDeltaPerEvent` を超える（不連続）。
+    public static func panDelta(
+        translationX: Double, lastTranslationX: Double?
+    ) -> Double {
+        guard translationX.isFinite,
+              let lastTranslationX, lastTranslationX.isFinite
+        else { return 0 }
+        let delta = translationX - lastTranslationX
+        guard delta.isFinite, abs(delta) <= maximumPanDeltaPerEvent
+        else { return 0 }
+        return delta
+    }
 }

@@ -268,6 +268,120 @@ final class TideChartZoomTests: XCTestCase {
         XCTAssertEqual(window, base)
     }
 
+    // MARK: - パンの異常入力（項目35レビュー小-3）
+
+    func testPanWithNaNTranslationKeepsWindow() {
+        // NaN がウィンドウ状態へ伝播して表示が壊れないこと。
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: .nan, plotWidth: 300)
+        XCTAssertEqual(window, base)
+    }
+
+    func testPanWithInfiniteTranslationKeepsWindow() {
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        for translation in [Double.infinity, -Double.infinity] {
+            let window = TideChartZoom.pannedWindow(
+                rangeStart: rangeStart, rangeLength: rangeLength,
+                base: base, translationX: translation, plotWidth: 300)
+            XCTAssertEqual(window, base)
+        }
+    }
+
+    func testPanWithNaNPlotWidthKeepsWindow() {
+        // NaN > 0 が false のためガード側に倒れ、基準ウィンドウを返す。
+        let base = TideChartZoom.Window(start: at(hours: 8), length: 8 * 3600)
+        let window = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: 100, plotWidth: .nan)
+        XCTAssertEqual(window, base)
+    }
+
+    // MARK: - パンの差分積み上げの合成（項目35レビュー小-3）
+
+    func testPanSplitDeltasComposeToSingleApplication() {
+        // View 側の使い方（イベント毎に差分を現在のウィンドウへ積み上げ）
+        // が、一括適用と一致すること。
+        let base = TideChartZoom.Window(start: at(hours: 6), length: 12 * 3600)
+        var accumulated = base
+        for delta in [-50.0, -50, -50] {
+            accumulated = TideChartZoom.pannedWindow(
+                rangeStart: rangeStart, rangeLength: rangeLength,
+                base: accumulated, translationX: delta, plotWidth: 300)
+        }
+        let single = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: -150, plotWidth: 300)
+        XCTAssertEqual(accumulated, single)
+        XCTAssertEqual(accumulated.start, at(hours: 12))
+    }
+
+    func testPanReverseAfterEndClampFollowsImmediately() {
+        // 末尾でクランプされた後に逆方向へ戻すと、デッドゾーンなく
+        // 即座に追従すること（差分方式を選んだ利点の担保）。
+        let base = TideChartZoom.Window(start: at(hours: 10), length: 12 * 3600)
+        let clamped = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: base, translationX: -300, plotWidth: 300)
+        XCTAssertEqual(clamped.start, at(hours: 12))
+        let reversed = TideChartZoom.pannedWindow(
+            rangeStart: rangeStart, rangeLength: rangeLength,
+            base: clamped, translationX: 150, plotWidth: 300)
+        XCTAssertEqual(reversed.start, at(hours: 6))
+        XCTAssertEqual(reversed.length, base.length)
+    }
+
+    // MARK: - パン差分 panDelta（項目35レビュー中-1）
+
+    func testPanDeltaWithoutLastTranslationIsZero() {
+        // ジェスチャ初回イベントは基準取り直しとして差分 0。
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: 10, lastTranslationX: nil), 0)
+    }
+
+    func testPanDeltaReturnsDifference() {
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: 130, lastTranslationX: 100),
+            30)
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: 70, lastTranslationX: 100),
+            -30)
+    }
+
+    func testPanDeltaAtThresholdIsKept() {
+        XCTAssertEqual(
+            TideChartZoom.panDelta(
+                translationX: 200,
+                lastTranslationX: 200 - TideChartZoom.maximumPanDeltaPerEvent),
+            TideChartZoom.maximumPanDeltaPerEvent)
+    }
+
+    func testPanDeltaWithDiscontinuityIsZero() {
+        // キャンセルで前回の最終 translation（300）が残り、新規ドラッグの
+        // 初回 translation（約10）と不連続になった場合は差分を捨てる。
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: 10, lastTranslationX: 300), 0)
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: -10, lastTranslationX: -300),
+            0)
+    }
+
+    func testPanDeltaWithNonFiniteInputIsZero() {
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: .nan, lastTranslationX: 100),
+            0)
+        XCTAssertEqual(
+            TideChartZoom.panDelta(
+                translationX: .infinity, lastTranslationX: 100), 0)
+        XCTAssertEqual(
+            TideChartZoom.panDelta(translationX: 10, lastTranslationX: .nan),
+            0)
+        XCTAssertEqual(
+            TideChartZoom.panDelta(
+                translationX: 10, lastTranslationX: .infinity), 0)
+    }
+
     // MARK: - 目盛り刻み
 
     func testAxisStrideBoundaries() {

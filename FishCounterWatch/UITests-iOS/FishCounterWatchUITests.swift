@@ -653,12 +653,18 @@ final class FishCounterWatchUITests: XCTestCase {
                     + "\(initial.lengthHours) -> \(zoomed.lengthHours)")
         }
         let zoomedLabels = tideAxisLabels(app)
-        if !initialLabels.isEmpty && !zoomedLabels.isEmpty {
-            // 初期12時間幅=3時間刻み → 拡大後（約4.8時間幅）=1時間刻み。
-            XCTAssertNotEqual(
-                zoomedLabels, initialLabels,
-                "ピンチアウトで X 軸ラベルの集合が変わっていません")
-        }
+        // 軸ラベルが取得できない場合は無言でスキップせず失敗にする
+        // （項目35レビュー小-4）。
+        XCTAssertFalse(
+            initialLabels.isEmpty,
+            "初期表示の X 軸ラベルを取得できませんでした")
+        XCTAssertFalse(
+            zoomedLabels.isEmpty,
+            "ピンチアウト後の X 軸ラベルを取得できませんでした")
+        // 初期12時間幅=3時間刻み → 拡大後（約4.8時間幅）=1時間刻み。
+        XCTAssertNotEqual(
+            zoomedLabels, initialLabels,
+            "ピンチアウトで X 軸ラベルの集合が変わっていません")
 
         // ピンチインで縮小 → 表示幅が広がること。XCUITest の合成ピンチは
         // ピンチアウト（scale 2.5 指定で実効約5倍）とピンチイン
@@ -713,11 +719,17 @@ final class FishCounterWatchUITests: XCTestCase {
                     + "\(reset.lengthHours) -> \(panned.lengthHours)")
         }
         let labelsAfterPan = tideAxisLabels(app)
-        if !labelsBeforePan.isEmpty && !labelsAfterPan.isEmpty {
-            XCTAssertNotEqual(
-                labelsAfterPan, labelsBeforePan,
-                "パンで表示される時刻ラベルの集合が変わっていません")
-        }
+        // 軸ラベルが取得できない場合は無言でスキップせず失敗にする
+        // （項目35レビュー小-4）。
+        XCTAssertFalse(
+            labelsBeforePan.isEmpty,
+            "パン前の X 軸ラベルを取得できませんでした")
+        XCTAssertFalse(
+            labelsAfterPan.isEmpty,
+            "パン後の X 軸ラベルを取得できませんでした")
+        XCTAssertNotEqual(
+            labelsAfterPan, labelsBeforePan,
+            "パンで表示される時刻ラベルの集合が変わっていません")
     }
 
     /// タイドグラフ拡大表示の現在のズーム状態を accessibilityValue
