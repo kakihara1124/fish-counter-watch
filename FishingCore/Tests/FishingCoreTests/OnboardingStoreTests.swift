@@ -23,6 +23,12 @@ final class OnboardingStoreTests: XCTestCase {
         super.tearDown()
     }
 
+    func testKeyIsFixed() {
+        // キー文字列を固定する（中-2 対応）。キーが変わると既存ユーザーの
+        // 完了状態が黙って失われるため、変更は意図的なものだけにする。
+        XCTAssertEqual(OnboardingStore.key, "onboarding.completed.v1")
+    }
+
     func testDefaultIsNotCompleted() {
         let store = OnboardingStore(defaults: defaults)
         XCTAssertFalse(store.isCompleted, "既定は未完了")
@@ -49,5 +55,29 @@ final class OnboardingStoreTests: XCTestCase {
         XCTAssertFalse(
             OnboardingStore(defaults: defaults).isCompleted,
             "reset の結果も別インスタンスから見える")
+    }
+}
+
+/// 初回案内のゲート判定（`OnboardingGate`）のテスト（中-2／中-3 対応）。
+final class OnboardingGateTests: XCTestCase {
+
+    func testNewUserSeesOnboarding() {
+        // 新規ユーザー（未完了・初回起動日の記録なし）→ 表示する。
+        XCTAssertTrue(OnboardingGate.shouldShow(
+            isCompleted: false, hasExistingFirstLaunchDate: false))
+    }
+
+    func testExistingUserDoesNotSeeOnboarding() {
+        // 既存ユーザー（未完了でも初回起動日が記録済み）→ 表示しない。
+        XCTAssertFalse(OnboardingGate.shouldShow(
+            isCompleted: false, hasExistingFirstLaunchDate: true))
+    }
+
+    func testCompletedUserDoesNotSeeOnboarding() {
+        // 完了済み → 表示しない（新規・既存どちらの扱いでも）。
+        XCTAssertFalse(OnboardingGate.shouldShow(
+            isCompleted: true, hasExistingFirstLaunchDate: false))
+        XCTAssertFalse(OnboardingGate.shouldShow(
+            isCompleted: true, hasExistingFirstLaunchDate: true))
     }
 }

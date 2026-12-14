@@ -31,3 +31,25 @@ public final class OnboardingStore {
         defaults.removeObject(forKey: Self.key)
     }
 }
+
+/// 初回案内を出すかどうかの判定（純関数）。
+///
+/// 画面側（ContentView）は起動引数の DEBUG 上書きだけを担い、フラグに
+/// 関する判定はここに集約して単体テストで固定する（中-2 対応）。
+/// 既存ユーザー（アップグレード前から使っていた端末＝初回起動日が
+/// 既に記録済み）には、文字どおりの初回ではないため案内を出さない
+/// （中-3 対応。呼び出し側は未完了でも既存ユーザーなら完了扱いに寄せる）。
+public enum OnboardingGate {
+
+    /// - Parameters:
+    ///   - isCompleted: 初回案内の完了フラグ（`OnboardingStore.isCompleted`）。
+    ///   - hasExistingFirstLaunchDate: 初回起動日が既に記録済みかどうか
+    ///     （`FirstLaunchStore.existingFirstLaunchDate() != nil`）。
+    /// - Returns: 初回案内を表示するなら true。
+    public static func shouldShow(
+        isCompleted: Bool,
+        hasExistingFirstLaunchDate: Bool
+    ) -> Bool {
+        !isCompleted && !hasExistingFirstLaunchDate
+    }
+}

@@ -94,20 +94,20 @@ struct OnboardingView: View {
 
     // MARK: - ページ本体
 
-    private func pageView(_ page: Page) -> some View {
+    private func pageView(_ content: Page) -> some View {
         VStack(spacing: 24) {
             Spacer()
 
-            Image(systemName: page.systemImage)
+            Image(systemName: content.systemImage)
                 .font(.system(size: 64))
                 .foregroundStyle(PhonePalette.action)
 
-            Text(page.title)
+            Text(content.title)
                 .font(.system(size: 24, weight: .heavy))
                 .foregroundStyle(PhonePalette.text)
                 .multilineTextAlignment(.center)
 
-            Text(page.body)
+            Text(content.body)
                 .font(.system(size: 15))
                 .foregroundStyle(PhonePalette.textSub)
                 .multilineTextAlignment(.center)

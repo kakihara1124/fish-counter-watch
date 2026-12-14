@@ -309,6 +309,49 @@ final class EntitlementTests: XCTestCase {
         XCTAssertEqual(local.values[FirstLaunchStore.key], t0)
     }
 
+    // MARK: - FirstLaunchStore: 読み取り専用の既存日取得（中-3 対応）
+
+    func testExistingFirstLaunchDateIsNilWhenNothingStored() {
+        let store = FirstLaunchStore(local: FakeDateStore(), cloud: FakeDateStore())
+        XCTAssertNil(store.existingFirstLaunchDate())
+    }
+
+    func testExistingFirstLaunchDateReadsLocalAndCloud() {
+        let localOnly = FakeDateStore()
+        localOnly.values[FirstLaunchStore.key] = t0
+        XCTAssertEqual(
+            FirstLaunchStore(local: localOnly, cloud: FakeDateStore())
+                .existingFirstLaunchDate(), t0)
+
+        let cloudOnly = FakeDateStore()
+        cloudOnly.values[FirstLaunchStore.key] = t0
+        XCTAssertEqual(
+            FirstLaunchStore(local: FakeDateStore(), cloud: cloudOnly)
+                .existingFirstLaunchDate(), t0)
+    }
+
+    func testExistingFirstLaunchDateEarliestWins() {
+        let local = FakeDateStore()
+        local.values[FirstLaunchStore.key] = t0.addingTimeInterval(20 * day)
+        let cloud = FakeDateStore()
+        cloud.values[FirstLaunchStore.key] = t0
+        XCTAssertEqual(
+            FirstLaunchStore(local: local, cloud: cloud).existingFirstLaunchDate(),
+            t0, "resolve と同じく古い方を正とする")
+    }
+
+    func testExistingFirstLaunchDateDoesNotWrite() {
+        // 読み取り専用であること: 片側だけにあっても、もう片側へ
+        // 控えを補完しない（resolveFirstLaunchDate との違い）。
+        let local = FakeDateStore()
+        local.values[FirstLaunchStore.key] = t0
+        let cloud = FakeDateStore()
+        let store = FirstLaunchStore(local: local, cloud: cloud)
+        _ = store.existingFirstLaunchDate()
+        XCTAssertNil(cloud.values[FirstLaunchStore.key], "書き込みはしない")
+        XCTAssertEqual(local.values[FirstLaunchStore.key], t0)
+    }
+
     func testFirstLaunchWorksWithoutCloud() {
         let local = FakeDateStore()
         let store = FirstLaunchStore(local: local, cloud: nil)
