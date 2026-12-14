@@ -337,9 +337,17 @@ def main():
                              "reviewSubmission": rel("reviewSubmissions", rsid),
                              relkey: rel(rtype, rid)}}}
         st, resp = c.request("POST", "/v1/reviewSubmissionItems", body=body)
+        already = any("was already added" in (e.get("title") or "")
+                      for e in (resp.get("errors") or []))
         if st == 201 and resp.get("data"):
             print(f"added item: {rtype} {rid} -> item id={resp['data']['id']} "
                   f"state={resp['data']['attributes'].get('state')}")
+        elif already:
+            # The GET items listing does not always expose the item's
+            # target relationship, so presence detection can miss an
+            # existing item; the API's own "was already added" 409 is
+            # authoritative and is a successful idempotent outcome.
+            print(f"item already present (per API 409): {rtype} {rid}")
         else:
             report_errors(f"POST reviewSubmissionItem {rtype}", st, resp)
     if failures:
