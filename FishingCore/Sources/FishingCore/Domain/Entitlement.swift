@@ -188,6 +188,45 @@ public enum EntitlementService {
         return .samePlan
     }
 
+    /// プランの表示名（購入案内文などに使う）。
+    public static func planDisplayName(_ plan: SubscriptionPlan) -> String {
+        switch plan {
+        case .free: return "フリー"
+        case .standard: return "スタンダード"
+        case .pro: return "プロ"
+        }
+    }
+
+    /// 購入成功時の案内文（種別別。純関数）。
+    ///
+    /// 文言は Apple の実挙動に合わせる: アップグレードは即時反映＋
+    /// 旧プランの未経過分は日割り調整、ダウングレードは次回更新日に反映。
+    ///
+    /// `duringIntroUnlock` は購入時点で初月解放中だったかどうか。
+    /// 解放中にスタンダードを新規購入した場合、有効プランは解放終了まで
+    /// プロのままなので、その旨を補足する（プロ購入時は購入由来でプロが
+    /// そのまま続くため補足しない）。
+    public static func purchaseNotice(
+        kind: PlanChangeKind,
+        targetPlan: SubscriptionPlan,
+        duringIntroUnlock: Bool = false
+    ) -> String {
+        let name = planDisplayName(targetPlan)
+        switch kind {
+        case .newPurchase:
+            if duringIntroUnlock, targetPlan == .standard {
+                return "\(name)を開始しました。初月解放期間が終わるまでプロが続き、終了後に\(name)へ切り替わります。"
+            }
+            return "\(name)を開始しました"
+        case .upgrade:
+            return "\(name)に変更しました。すぐに切り替わります。旧プランの未経過分は日割りで調整されます。"
+        case .downgrade:
+            return "次回更新日から\(name)に切り替わります。それまでは現在のプランのまま使えます"
+        case .samePlan:
+            return "すでに\(name)をご利用中です"
+        }
+    }
+
     /// 有効プランを判定する。
     ///
     /// 合成方式は **max方式**（2026-12-10 決定変更。技術設計書 §5.3）:
