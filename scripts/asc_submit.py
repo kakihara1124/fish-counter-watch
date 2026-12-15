@@ -367,7 +367,13 @@ def main():
             sv = sub_versions[pid]
             wanted.append(("subscriptionVersions", sv["id"], "subscriptionVersion"))
         for gv in group_versions:
-            if gv["attributes"].get("state") == "PREPARE_FOR_SUBMISSION":
+            # PREPARE_FOR_SUBMISSION: first submission. DEVELOPER_REJECTED:
+            # resubmission after the rejected submission was cancelled
+            # (measured 2026-12-15: cancelling 056a285c moved the group
+            # version and both subscriptionVersions to DEVELOPER_REJECTED,
+            # which is an editable, re-submittable state).
+            if gv["attributes"].get("state") in ("PREPARE_FOR_SUBMISSION",
+                                                  "DEVELOPER_REJECTED"):
                 wanted.append(("subscriptionGroupVersions", gv["id"], "subscriptionGroupVersion"))
     for rtype, rid, relkey in wanted:
         if (rtype, rid) in have:
