@@ -10,9 +10,13 @@ Measured 2026-12-15 (submission-prep-status.md 第9弾):
     ITEM_PART_OF_ANOTHER_SUBMISSION while 056a285c holds it.
 
 The API's mechanism to free the items is cancelling the submission
-itself: DELETE /v1/reviewSubmissions/{id}. This script does ONLY that,
-with diagnostics before and after, so the existing asc_submit.py flow
-can then create a fresh submission and add version + subscriptions.
+itself. Measured: DELETE /v1/reviewSubmissions/{id} does not exist
+(403 FORBIDDEN_ERROR: allowed operations are CREATE, GET_COLLECTION,
+GET_INSTANCE, UPDATE), so cancellation goes through UPDATE:
+PATCH with attributes {"canceled": true}. This script does ONLY
+that, with diagnostics before and after, so the existing
+asc_submit.py flow can then create a fresh submission and add
+version + subscriptions.
 
 Safety rails:
   - Cancels ONLY the unique UNRESOLVED_ISSUES submission, and only
@@ -222,12 +226,16 @@ def main():
 
     print_entity_states(c, app_id, "before")
 
-    # ---- cancel the submission (DELETE frees its items) ----
-    st, resp = c.request("DELETE", f"/v1/reviewSubmissions/{rsid}")
-    if st in (200, 204):
-        print(f"CANCELLED reviewSubmission {rsid} (HTTP {st})")
+    # ---- cancel the submission (PATCH canceled=true frees its items) ----
+    body = {"data": {"type": "reviewSubmissions", "id": rsid,
+                     "attributes": {"canceled": True}}}
+    st, resp = c.request("PATCH", f"/v1/reviewSubmissions/{rsid}", body=body)
+    if st == 200 and resp.get("data"):
+        ca = resp["data"]["attributes"]
+        print(f"CANCELLED reviewSubmission {rsid} (HTTP {st}) "
+              f"state={ca.get('state')}")
     else:
-        report_errors("DELETE reviewSubmissions (cancel)", st, resp)
+        report_errors("PATCH reviewSubmissions canceled=true (cancel)", st, resp)
         print("RESULT: STOP - could not cancel the UNRESOLVED_ISSUES submission.")
         return 1
 
