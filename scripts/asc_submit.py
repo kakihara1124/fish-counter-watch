@@ -309,6 +309,7 @@ def main():
         report_errors("GET reviewSubmissions", st, raw_s)
         return 1
     active = None
+    resubmit = False
     for rs in subs_list:
         state = rs["attributes"].get("state")
         print(f"existing reviewSubmission id={rs['id']} state={state} "
@@ -316,8 +317,18 @@ def main():
         if state in ("WAITING_FOR_REVIEW", "IN_REVIEW"):
             print("RESULT: a submission is already in review. Nothing changed.")
             return 0
-        if state in ("READY_FOR_REVIEW", "UNRESOLVED_ISSUES") and active is None:
+    # Resubmission after rejection (measured 2026-12-15): the rejected
+    # submission stays in UNRESOLVED_ISSUES and still holds all of its
+    # items. Reuse THAT submission and re-submit it as-is. Never reuse a
+    # bare READY_FOR_REVIEW draft: unrelated drafts exist (e.g. the store
+    # header asset draft) and adding our items there fails with
+    # ITEM_PART_OF_ANOTHER_SUBMISSION / SUBSCRIPTION_NOT_SUBMITTABLE.
+    for rs in subs_list:
+        if rs["attributes"].get("state") == "UNRESOLVED_ISSUES":
             active = rs
+            resubmit = True
+            print(f"resubmission mode: reusing UNRESOLVED_ISSUES submission {rs['id']}")
+            break
     if active is None:
         body = {"data": {"type": "reviewSubmissions",
                          "attributes": {"platform": "IOS"},
@@ -342,13 +353,22 @@ def main():
         have |= item_targets(it)
         print(f"existing item id={it['id']} state={it['attributes'].get('state')} targets={sorted(item_targets(it))}")
 
-    wanted = [("appStoreVersions", vid, "appStoreVersion")]
-    for pid in SUB_PRODUCT_IDS:
-        sv = sub_versions[pid]
-        wanted.append(("subscriptionVersions", sv["id"], "subscriptionVersion"))
-    for gv in group_versions:
-        if gv["attributes"].get("state") == "PREPARE_FOR_SUBMISSION":
-            wanted.append(("subscriptionGroupVersions", gv["id"], "subscriptionGroupVersion"))
+    if resubmit and items:
+        # The rejected submission still holds its items (verified via
+        # ITEM_PART_OF_ANOTHER_SUBMISSION when adding elsewhere). Adding
+        # them again is neither possible nor needed: skip straight to
+        # re-submitting this submission.
+        print(f"resubmission mode: {len(items)} item(s) already attached; "
+              "skipping item-add phase")
+        wanted = []
+    else:
+        wanted = [("appStoreVersions", vid, "appStoreVersion")]
+        for pid in SUB_PRODUCT_IDS:
+            sv = sub_versions[pid]
+            wanted.append(("subscriptionVersions", sv["id"], "subscriptionVersion"))
+        for gv in group_versions:
+            if gv["attributes"].get("state") == "PREPARE_FOR_SUBMISSION":
+                wanted.append(("subscriptionGroupVersions", gv["id"], "subscriptionGroupVersion"))
     for rtype, rid, relkey in wanted:
         if (rtype, rid) in have:
             print(f"item already present: {rtype} {rid}")
