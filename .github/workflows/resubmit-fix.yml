@@ -1,0 +1,53 @@
+name: Resubmit after rejection (item swap)
+
+# 手動実行専用。Guideline 3.1.2 却下後の再提出: UNRESOLVED_ISSUES で残る
+# 提出 056a285c から REJECTED 状態のバージョンアイテムを削除→再追加し、
+# submitted=true で再提出する（scripts/asc_resubmit_fix.py）。
+# 安全弁: 対象は UNRESOLVED_ISSUES の提出のみ。添付ビルドが
+# EXPECTED_BUILD でない場合は提出しない。
+on:
+  workflow_dispatch:
+    inputs:
+      expected_build:
+        description: "提出するビルド番号（バージョンに添付済みであること）"
+        required: true
+        default: "127"
+
+jobs:
+  resubmit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+      EXPECTED_BUILD: ${{ inputs.expected_build }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Swap version item and resubmit
+        run: python3 scripts/asc_resubmit_fix.py
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
