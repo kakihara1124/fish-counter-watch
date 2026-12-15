@@ -59,7 +59,9 @@ Fish Counter Watchは、Apple Watchで釣果を数えるためのアプリです
 
 全員プロからスタートし、最初の1ヶ月は無料（課金登録も不要です）。1ヶ月後に続けるプランを選んでください。選ばなければ、課金されることなくフリープランへ移行します。
 
-データはあなたの端末とiCloudの中だけに保存されます。サーバーには送りません。"""
+データはあなたの端末とiCloudの中だけに保存されます。サーバーには送りません。
+
+利用規約（EULA）: https://www.apple.com/legal/internet-services/itunes/dev/stdeula"""
 
 KEYWORDS_JA = "釣り,釣果,カウンター,数取り,Apple Watch,魚種別,キープ上限,潮汐,タイドグラフ,釣行記録,船釣り,管理釣り場"
 
