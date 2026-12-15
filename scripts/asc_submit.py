@@ -198,6 +198,16 @@ def main():
             print("note: version is READY_FOR_REVIEW (already attached to a "
                   "review submission); resuming submission flow")
     if version is None:
+        # Resubmission case (added 2026-12-15 for the Guideline 3.1.2
+        # rejection): after a rejection the version's appStoreState is
+        # REJECTED while its metadata is editable again. Accept it; the
+        # item-add below moves it back into the review flow.
+        version = next((v for v in versions
+                        if v["attributes"].get("appStoreState") == "REJECTED"), None)
+        if version is not None:
+            print("note: version is REJECTED (resubmission after rejection); "
+                  "continuing submission flow")
+    if version is None:
         for v in versions:
             print(f"version {v['attributes'].get('versionString')} "
                   f"state={v['attributes'].get('appStoreState')}")
