@@ -1,0 +1,59 @@
+name: Age rating declaration (inspect / fix)
+
+# 手動実行専用。年齢レーティング申告の全属性（null含む）を表示する。
+# mode=fix の場合のみ、未回答の質問項目に「該当なし」(NONE/false) を設定する
+# PATCH を行う（既存の回答は保持、非質問キーは送らない）。
+# ASC のバナー「位置情報の共有と出会い系に関する新しい質問」への対応。
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect (read-only) or fix (answer unanswered questions)"
+        type: choice
+        options:
+          - inspect
+          - fix
+        default: inspect
+
+jobs:
+  age-rating:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Run age rating script
+        run: |
+          if [ "${{ inputs.mode }}" = "fix" ]; then
+            python3 scripts/asc_age_rating.py --fix
+          else
+            python3 scripts/asc_age_rating.py
+          fi
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
