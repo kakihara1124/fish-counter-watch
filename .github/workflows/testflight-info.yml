@@ -1,0 +1,59 @@
+name: TestFlight test information (inspect / fix)
+
+# 手動実行専用。TestFlight のテスト情報（アプリのベータ情報／ベータ審査情報／
+# ビルド127の「テストする内容」）の未入力項目を表示する。
+# mode=fix の場合のみ、空の項目だけを埋める（既存値は上書きしない）。
+# App Store 審査中の提出・バージョン・サブスクには一切触れない。
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "inspect (read-only) or fix (fill empty TestFlight fields)"
+        type: choice
+        options:
+          - inspect
+          - fix
+        default: inspect
+
+jobs:
+  testflight-info:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+      ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+      ASC_KEY_P8: ${{ secrets.ASC_KEY_P8 }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Check secrets
+        run: |
+          missing=()
+          [ -z "$ASC_KEY_ID" ] && missing+=("ASC_KEY_ID")
+          [ -z "$ASC_ISSUER_ID" ] && missing+=("ASC_ISSUER_ID")
+          [ -z "$ASC_KEY_P8" ] && missing+=("ASC_KEY_P8")
+          if [ ${#missing[@]} -gt 0 ]; then
+            echo "::error::GitHub Secrets が未設定です: ${missing[*]}"
+            exit 1
+          fi
+          echo "Secrets OK"
+
+      - name: Write API key file
+        run: |
+          printf '%s' "$ASC_KEY_P8" > "$RUNNER_TEMP/AuthKey.p8"
+          chmod 600 "$RUNNER_TEMP/AuthKey.p8"
+          echo "ASC_KEY_PATH=$RUNNER_TEMP/AuthKey.p8" >> "$GITHUB_ENV"
+
+      - name: Run TestFlight info script
+        run: |
+          if [ "${{ inputs.mode }}" = "fix" ]; then
+            python3 scripts/asc_testflight_info.py --fix
+          else
+            python3 scripts/asc_testflight_info.py
+          fi
+
+      - name: Cleanup key and token files
+        if: always()
+        run: |
+          rm -f "$RUNNER_TEMP/AuthKey.p8" "$RUNNER_TEMP/asc_signing_input.txt" "$RUNNER_TEMP/asc_sig.der"
