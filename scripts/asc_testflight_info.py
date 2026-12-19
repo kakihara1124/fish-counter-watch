@@ -155,7 +155,7 @@ def dump_beta_app_localizations(c, app_id):
     for loc in locs:
         a = loc.get("attributes") or {}
         print(f"  id={loc['id']} locale={a.get('locale')}")
-        for k in ("betaAppDescription", "feedbackEmail", "marketingUrl", "privacyPolicyUrl"):
+        for k in ("description", "feedbackEmail", "marketingUrl", "privacyPolicyUrl"):
             mark = "EMPTY" if empty(a.get(k)) else "set"
             print(f"    {k} = {a.get(k)!r} [{mark}]")
         if a.get("locale") == LOCALE:
@@ -164,7 +164,7 @@ def dump_beta_app_localizations(c, app_id):
         missing.append("betaAppLocalization(ja) itself")
     else:
         a = ja.get("attributes") or {}
-        for k in ("betaAppDescription", "feedbackEmail"):
+        for k in ("description", "feedbackEmail"):
             if empty(a.get(k)):
                 missing.append(f"betaAppLocalization(ja).{k}")
     return ja, missing
@@ -284,7 +284,7 @@ def main():
         if ja_app_loc is None:
             body = {"data": {"type": "betaAppLocalizations",
                              "attributes": {"locale": LOCALE,
-                                            "betaAppDescription": BETA_APP_DESCRIPTION,
+                                            "description": BETA_APP_DESCRIPTION,
                                             "feedbackEmail": SUPPORT_EMAIL},
                              "relationships": {"app": {"data": {"type": "apps", "id": app_id}}}}}
             st, resp = c.request("POST", "/v1/betaAppLocalizations", body=body)
@@ -295,8 +295,8 @@ def main():
         else:
             attrs = ja_app_loc.get("attributes") or {}
             patch = {}
-            if empty(attrs.get("betaAppDescription")):
-                patch["betaAppDescription"] = BETA_APP_DESCRIPTION
+            if empty(attrs.get("description")):
+                patch["description"] = BETA_APP_DESCRIPTION
             if empty(attrs.get("feedbackEmail")):
                 patch["feedbackEmail"] = SUPPORT_EMAIL
             if patch:
